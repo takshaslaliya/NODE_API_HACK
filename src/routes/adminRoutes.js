@@ -12,6 +12,7 @@ const {
     deleteUser,
     resetUserPassword,
 } = require('../controllers/adminController');
+const { adminSendNotification, adminGetNotifications, adminGetUserNotifications } = require('../controllers/notificationController');
 
 // All admin routes require authentication + admin role
 router.use(authMiddleware);
@@ -37,5 +38,15 @@ router.put('/users/:id/reset-password', resetUserPassword);
 
 // DELETE /api/admin/users/:id
 router.delete('/users/:id', deleteUser);
+
+// ─── NOTIFICATIONS ──────────────────────────────────────
+// POST /api/admin/notifications — Send notification
+router.post('/notifications', adminSendNotification);
+
+// GET /api/admin/notifications — Get all notifications (track read status)
+router.get('/notifications', adminGetNotifications);
+
+// GET /api/admin/notifications/user/:user_id — Get notifications for a specific user
+router.get('/notifications/user/:user_id', adminGetUserNotifications);
 
 module.exports = router;

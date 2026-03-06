@@ -85,8 +85,19 @@ async function startSocket(userId, normalizedPhone, pairingTimeoutMs = null) {
             qrCount: 0,
         };
     }
+    // Clear any existing reconnection timers for this user
+    if (sessions[userId].reconnectTimer) {
+        clearTimeout(sessions[userId].reconnectTimer);
+        sessions[userId].reconnectTimer = null;
+    }
+
     sessions[userId].socket = socket;
     sessions[userId].status = 'connecting';
+
+    // Cross-process PID ownership to prevent conflict loops (Code 440)
+    try {
+        fs.writeFileSync(path.join(sessionDir, 'owner.pid'), process.pid.toString());
+    } catch (e) { }
 
     // Save creds whenever they update (critical for pairing to persist!)
     socket.ev.on('creds.update', saveCreds);
@@ -109,7 +120,14 @@ async function startSocket(userId, normalizedPhone, pairingTimeoutMs = null) {
 
     // Connection lifecycle handler
     socket.ev.on('connection.update', async (update) => {
-        if (!sessions[userId]) return; // Prevent crashes if session was already destroyed
+        // Prevent crashes if session was destroyed or if this is an event from an old socket
+        if (!sessions[userId] || sessions[userId].socket !== socket) {
+            if (sessions[userId] && sessions[userId].socket !== socket) {
+                console.log(`🧹 Ignoring connection.update from old/defunct socket for user ${userId}`);
+                try { socket.end(undefined); } catch (e) { }
+            }
+            return;
+        }
         const { connection, lastDisconnect, qr } = update;
 
         // ── QR received ──
@@ -142,7 +160,21 @@ async function startSocket(userId, normalizedPhone, pairingTimeoutMs = null) {
         // ── Disconnected ──
         if (connection === 'close') {
             const statusCode = lastDisconnect?.error?.output?.statusCode;
-            const shouldReconnect = statusCode !== DisconnectReason.loggedOut && sessions[userId]?.reconnectEnabled !== false;
+            let shouldReconnect = statusCode !== DisconnectReason.loggedOut && sessions[userId]?.reconnectEnabled !== false;
+
+            // Handle Conflict (440) — Check if another process took over
+            if (statusCode === 440) {
+                try {
+                    const ownerPidPath = path.join(sessionDir, 'owner.pid');
+                    if (fs.existsSync(ownerPidPath)) {
+                        const currentOwner = fs.readFileSync(ownerPidPath, 'utf8').trim();
+                        if (currentOwner !== process.pid.toString()) {
+                            console.log(`🚫 WhatsApp Conflict (440) for user ${userId}. Another process (${currentOwner}) has claimed ownership. Stopping this instance.`);
+                            shouldReconnect = false;
+                        }
+                    }
+                } catch (e) { }
+            }
 
             console.log(`⚠️ WhatsApp disconnected for user ${userId}. Code: ${statusCode}. Reconnect: ${shouldReconnect}`);
 
@@ -150,14 +182,17 @@ async function startSocket(userId, normalizedPhone, pairingTimeoutMs = null) {
                 // Auto-reconnect — keeps the session alive during pairing & after
                 sessions[userId].status = 'reconnecting';
                 console.log(`🔄 Reconnecting in 3s for user ${userId}...`);
-                await delay(3000);
-                try {
-                    // Retain pairing timer constraint across reconnects
-                    await startSocket(userId, normalizedPhone, pairingTimeoutMs);
-                } catch (e) {
-                    console.error(`❌ Reconnect failed for ${userId}:`, e.message);
-                    sessions[userId].status = 'disconnected';
-                }
+
+                if (sessions[userId].reconnectTimer) clearTimeout(sessions[userId].reconnectTimer);
+                sessions[userId].reconnectTimer = setTimeout(async () => {
+                    try {
+                        // Retain pairing timer constraint across reconnects
+                        await startSocket(userId, normalizedPhone, pairingTimeoutMs);
+                    } catch (e) {
+                        console.error(`❌ Reconnect failed for ${userId}:`, e.message);
+                        if (sessions[userId]) sessions[userId].status = 'disconnected';
+                    }
+                }, 3000);
             } else {
                 // Logged out — clean everything
                 console.log(`🚪 User ${userId} logged out. Cleaning session.`);
@@ -288,17 +323,35 @@ const WhatsAppService = {
         };
     },
 
-    /**
-     * Disconnect and clear session
-     */
     disconnect: async (userId) => {
         const session = sessions[userId];
         if (!session) { const err = new Error('No active WhatsApp session.'); err.statusCode = 404; throw err; }
+
+        // Disable auto-reconnect
+        session.reconnectEnabled = false;
+        if (session.reconnectTimer) clearTimeout(session.reconnectTimer);
+
+        // Tell WhatsApp servers to unlink the device
+        try {
+            console.log(`🚪 Logging out WhatsApp for user ${userId}...`);
+            await Promise.race([
+                session.socket.logout(),
+                new Promise(resolve => setTimeout(resolve, 5000)) // 5s timeout max
+            ]);
+        } catch (e) {
+            console.error(`⚠️ Error during WhatsApp logout for ${userId}:`, e.message);
+        }
+
+        // End local socket connection
         try { session.socket.end(undefined); } catch (e) { }
+
+        // Clean up disk files
         const sessionDir = path.join(AUTH_DIR, userId);
         if (fs.existsSync(sessionDir)) fs.rmSync(sessionDir, { recursive: true, force: true });
+
         delete sessions[userId];
         saveSessionMeta();
+
         return { status: 'disconnected', message: 'WhatsApp disconnected and session cleared.' };
     },
 
@@ -308,7 +361,14 @@ const WhatsAppService = {
     sendMessage: async (userId, toPhone, message, file = null) => {
         const session = sessions[userId];
         if (!session || session.status !== 'connected') {
-            const err = new Error('Please connect your WhatsApp number from the profile section.');
+            let msg = 'Please connect your WhatsApp number from the profile section.';
+            if (session?.status === 'connecting' || session?.status === 'reconnecting') {
+                msg = 'WhatsApp is currently reconnecting. Please wait a few seconds and try again.';
+            } else if (session?.status === 'failed') {
+                msg = 'WhatsApp connection failed. Please try re-connecting from the profile.';
+            }
+
+            const err = new Error(msg);
             err.statusCode = 400;
             throw err;
         }
@@ -357,6 +417,10 @@ const WhatsAppService = {
         console.log(`📱 Restoring ${userIds.length} WhatsApp session(s)...`);
 
         for (const userId of userIds) {
+            // Random delay (0-5s) to prevent multiple processes from clashing on startup
+            const startupDelay = Math.floor(Math.random() * 5000);
+            await delay(startupDelay);
+
             const sessionDir = path.join(AUTH_DIR, userId);
             if (!fs.existsSync(sessionDir)) {
                 console.log(`   ⏭️  Skipping ${userId} — no auth files on disk.`);

@@ -9,6 +9,11 @@
             "date": 1772541556732,
             "name": "/home/taksh/Documents/split_expense/logs/server-2026-03-03.log",
             "hash": "2e42527c314a0c63198320b66aa724a1ba3963aaadd4f1a6679cdd5cb70bf8dc"
+        },
+        {
+            "date": 1772787488728,
+            "name": "/home/taksh/Documents/split_expense/logs/server-2026-03-06.log",
+            "hash": "8228ab7d8fdca2add697032484623f15edea4abf833cf6902abb1bd7adba94f4"
         }
     ],
     "hashType": "sha256"

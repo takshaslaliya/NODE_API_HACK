@@ -152,6 +152,84 @@ const UserService = {
             recent_groups
         };
     },
+
+    /**
+     * Check Registration Status by Mobile Number
+     */
+    checkRegistrationStatus: async (mobile_number) => {
+        if (!mobile_number) {
+            const err = new Error('Mobile number is required.');
+            err.statusCode = 400;
+            throw err;
+        }
+
+        const normalizedPhone = normalizePhone(mobile_number);
+        const user = await UserModel.findByMobileNumber(normalizedPhone);
+
+        if (!user) {
+            return {
+                is_register: false,
+                upi_id: false
+            };
+        }
+
+        return {
+            is_register: true,
+            upi_id: user.upi_id ? user.upi_id : false
+        };
+    },
+
+    /**
+     * Find standard name for a phone number based on how others saved it
+     */
+    findMemberName: async (mobile_number) => {
+        if (!mobile_number) {
+            const err = new Error('Mobile number is required.');
+            err.statusCode = 400;
+            throw err;
+        }
+
+        const normalizedPhone = normalizePhone(mobile_number);
+
+        // 1. Check if the user is registered. If they are, their official profile full_name is the best answer.
+        const registeredUser = await UserModel.findByMobileNumber(normalizedPhone);
+        if (registeredUser && registeredUser.full_name) {
+            return { name: registeredUser.full_name, source: 'profile' };
+        }
+
+        // 2. If not registered, look at how everyone else saved them in group members
+        const names = await GroupModel.findMemberNamesByPhone(normalizedPhone);
+
+        if (!names || names.length === 0) {
+            return { name: mobile_number, source: 'fallback' }; // Fallback to returning the number itself if completely unknown
+        }
+
+        // 3. Find the most common name
+        const nameCounts = {};
+        for (const name of names) {
+            // Normalize slightly to group similar names
+            const cleanName = name.trim();
+            if (cleanName === '' || cleanName === mobile_number || cleanName === normalizedPhone) continue; // Ignore empty or just phone number entries
+
+            nameCounts[cleanName] = (nameCounts[cleanName] || 0) + 1;
+        }
+
+        if (Object.keys(nameCounts).length === 0) {
+            return { name: mobile_number, source: 'fallback' };
+        }
+
+        let mostCommonName = '';
+        let maxCount = 0;
+
+        for (const [name, count] of Object.entries(nameCounts)) {
+            if (count > maxCount) {
+                mostCommonName = name;
+                maxCount = count;
+            }
+        }
+
+        return { name: mostCommonName, source: 'contacts' };
+    }
 };
 
 module.exports = UserService;

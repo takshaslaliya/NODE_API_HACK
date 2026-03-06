@@ -52,4 +52,26 @@ const changePassword = async (req, res) => {
     }
 };
 
-module.exports = { getProfile, getDashboard, updateProfile, changePassword };
+// ─── CHECK REGISTRATION STATUS ───────────────────────────
+const checkStatus = async (req, res) => {
+    try {
+        const { mobile_number } = req.body;
+        const status = await UserService.checkRegistrationStatus(mobile_number);
+        return res.status(200).json({ success: true, data: status });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+// ─── FIND MEMBER NAME ────────────────────────────────────
+const getMemberName = async (req, res) => {
+    try {
+        const { mobile_number } = req.body;
+        const result = await UserService.findMemberName(mobile_number);
+        return res.status(200).json({ success: true, data: result });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+module.exports = { getProfile, getDashboard, updateProfile, changePassword, checkStatus, getMemberName };

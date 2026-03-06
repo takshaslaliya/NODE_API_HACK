@@ -17,6 +17,21 @@ const UserModel = {
     },
 
     /**
+     * Find user by mobile number
+     */
+    findByMobileNumber: async (mobile_number) => {
+        // Find by mobile number including variations (e.g. with/without +91)
+        const phoneVariations = getSearchVariations(mobile_number);
+        const mobileQueries = phoneVariations.map(v => Query.equal('mobile_number', v));
+
+        const result = await databases.listDocuments(DATABASE_ID, USERS_COLLECTION_ID, [
+            Query.or(mobileQueries),
+            Query.limit(1),
+        ]);
+        return result.documents.length > 0 ? result.documents[0] : null;
+    },
+
+    /**
      * Find user by ID
      */
     findById: async (id) => {

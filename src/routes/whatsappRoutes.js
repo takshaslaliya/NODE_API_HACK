@@ -19,10 +19,11 @@ router.get('/status', getStatus);
 // POST /api/whatsapp/disconnect — Disconnect session
 router.post('/disconnect', disconnect);
 
-// POST /api/whatsapp/send — Send a message (with optional image)
-router.post('/send', upload.single('image'), sendMessage);
+
 
 // POST /api/whatsapp/send-payment — Send payment request with QR
 router.post('/send-payment', sendPaymentRequest);
+
+
 
 module.exports = router;

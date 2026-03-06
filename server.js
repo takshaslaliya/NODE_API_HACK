@@ -10,6 +10,7 @@ const adminRoutes = require('./src/routes/adminRoutes');
 const groupRoutes = require('./src/routes/groupRoutes');
 const whatsappRoutes = require('./src/routes/whatsappRoutes');
 const achievementsRoutes = require('./src/routes/achievementsRoutes');
+const splitRoutes = require('./src/routes/splitRoutes');
 const WhatsAppService = require('./src/services/whatsappService');
 
 const app = express();
@@ -40,7 +41,7 @@ app.use((req, res, next) => {
         const duration = Date.now() - start;
         const status = res.statusCode;
         const icon = status < 400 ? '✅' : '❌';
-        console.log(`${icon} ${status} (${duration}ms)`, JSON.stringify(body).substring(0, 300));
+        console.log(`${icon} ${status} (${duration}ms)`, JSON.stringify(body));
         return originalJson(body);
     };
 
@@ -54,6 +55,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/groups', groupRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/achievements', achievementsRoutes);
+app.use('/api/split', splitRoutes);
 
 // Health check
 app.get('/', (req, res) => {
@@ -78,12 +80,17 @@ app.listen(PORT, () => {
     console.log(`📋 User endpoints:   http://localhost:${PORT}/api/user`);
     console.log(`📋 Admin endpoints:  http://localhost:${PORT}/api/admin`);
     console.log(`📋 Group endpoints:  http://localhost:${PORT}/api/groups`);
+    console.log(`📋 Split endpoints:  http://localhost:${PORT}/api/split`);
     console.log(`📋 WhatsApp endpoints: http://localhost:${PORT}/api/whatsapp\n`);
 
-    // Restore WhatsApp sessions from previous runs
+    // Start background process for scheduled notifications (every 60 seconds)
+    const NotificationService = require('./src/services/notificationService');
+    setInterval(() => {
+        NotificationService.processScheduledNotifications();
+    }, 60 * 1000);
+
+    // Restore WhatsApp sessions on startup
     WhatsAppService.restoreSessions().catch(err => {
-        console.error('❌ WhatsApp session restore failed:', err.message);
+        console.error('❌ Failed to restore WhatsApp sessions:', err);
     });
-
-
 });

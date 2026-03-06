@@ -72,7 +72,7 @@ const GroupModel = {
 
     // ─── GROUP MEMBERS ─────────────────────────────────────
 
-    addMember: async ({ group_id, user_id, added_by, name, phone_number, is_registered, expense_amount, is_paid }) => {
+    addMember: async ({ group_id, user_id, added_by, name, phone_number, is_registered, expense_amount, is_paid, upi_id, to_user_id, to_name, to_phone_number, to_upi_id }) => {
         const doc = await databases.createDocument(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, ID.unique(), {
             group_id,
             user_id: user_id || '',
@@ -82,12 +82,22 @@ const GroupModel = {
             is_registered: is_registered || false,
             expense_amount: expense_amount || 0,
             is_paid: is_paid || false,
+            upi_id: upi_id || '',
+            to_user_id: to_user_id || '',
+            to_name: to_name || '',
+            to_phone_number: to_phone_number || '',
+            to_upi_id: to_upi_id || '',
         });
         return {
             id: doc.$id, group_id: doc.group_id, user_id: doc.user_id || null,
             added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
             is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
             is_paid: doc.is_paid || false,
+            upi_id: doc.upi_id || '',
+            to_user_id: doc.to_user_id || '',
+            to_name: doc.to_name || '',
+            to_phone_number: doc.to_phone_number || '',
+            to_upi_id: doc.to_upi_id || '',
             joined_at: doc.$createdAt,
         };
     },
@@ -118,6 +128,11 @@ const GroupModel = {
                 added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
                 is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
                 is_paid: doc.is_paid || false,
+                upi_id: doc.upi_id || '',
+                to_user_id: doc.to_user_id || '',
+                to_name: doc.to_name || '',
+                to_phone_number: doc.to_phone_number || '',
+                to_upi_id: doc.to_upi_id || '',
                 joined_at: doc.$createdAt,
             };
         } catch (e) {
@@ -133,6 +148,11 @@ const GroupModel = {
             added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
             is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
             is_paid: doc.is_paid || false,
+            upi_id: doc.upi_id || '',
+            to_user_id: doc.to_user_id || '',
+            to_name: doc.to_name || '',
+            to_phone_number: doc.to_phone_number || '',
+            to_upi_id: doc.to_upi_id || '',
             joined_at: doc.$createdAt,
         };
     },
@@ -147,6 +167,11 @@ const GroupModel = {
             added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
             is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
             is_paid: doc.is_paid || false,
+            upi_id: doc.upi_id || '',
+            to_user_id: doc.to_user_id || '',
+            to_name: doc.to_name || '',
+            to_phone_number: doc.to_phone_number || '',
+            to_upi_id: doc.to_upi_id || '',
             joined_at: doc.$createdAt,
         }));
     },
@@ -185,6 +210,11 @@ const GroupModel = {
             added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
             is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
             is_paid: doc.is_paid || false,
+            upi_id: doc.upi_id || '',
+            to_user_id: doc.to_user_id || '',
+            to_name: doc.to_name || '',
+            to_phone_number: doc.to_phone_number || '',
+            to_upi_id: doc.to_upi_id || '',
             joined_at: doc.$createdAt,
         }));
     },

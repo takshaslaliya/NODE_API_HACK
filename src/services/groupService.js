@@ -3,6 +3,7 @@ const UserModel = require('../models/userModel');
 const { normalizePhone } = require('../utils/phoneUtils');
 
 const GroupService = {
+    GroupModel, // Expose model for direct use in controllers if needed
     /**
      * Create a top-level group and auto-add creator as member
      */
@@ -80,7 +81,14 @@ const GroupService = {
             addedMembers.push(...results.filter(m => m !== null));
         }
 
-        return { ...subGroup, members: addedMembers };
+        const type = GroupService.getSplitType(addedMembers);
+        return {
+            id: subGroup.id,
+            name: subGroup.name,
+            total_amount: subGroup.total_expense || 0,
+            type: type,
+            members: addedMembers
+        };
     },
 
     /**
@@ -100,8 +108,8 @@ const GroupService = {
         const groupFetchPromises = allGroupIds.map(gId => GroupModel.findById(gId));
         const fetchedGroups = await Promise.all(groupFetchPromises);
 
-        // Filter valid top-level groups
-        const topLevelGroups = fetchedGroups.filter(g => g && !g.parent_id);
+        // Filter valid top-level groups (Must be creator and no parent)
+        const topLevelGroups = fetchedGroups.filter(g => g && !g.parent_id && g.created_by === userId);
 
         // Concurrently fetch members and sub-groups for each top-level group
         const enrichedGroupsPromises = topLevelGroups.map(async (group) => {
@@ -113,11 +121,21 @@ const GroupService = {
             let total_sub_expense = 0;
             for (const sg of subGroups) total_sub_expense += sg.total_expense || 0;
 
+            let split_type = 'solo';
+            if (subGroups.length > 0) {
+                const latestSubgroup = subGroups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+                const sgMembers = await GroupModel.getMembers(latestSubgroup.id);
+                split_type = GroupService.getSplitType(sgMembers);
+            }
+
             return {
                 ...group,
-                member_count: members.length,
-                sub_group_count: subGroups.length,
-                total_sub_expense,
+                total_amount: total_sub_expense,
+                total_expense: total_sub_expense,
+                type: split_type,
+                split_type: split_type,
+                total_member: members.length,
+                group_type: 'created'
             };
         });
 
@@ -125,6 +143,30 @@ const GroupService = {
 
         // Sort by created_at descending just in case Promise.all changed ordering
         return groups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    },
+
+    /**
+     * Internal helper to determine split type (solo or multiple)
+     * "solo" if there is only one unique creditor (person receiving money)
+     * "multiple" if there is more than one unique creditor
+     */
+    getSplitType: (members) => {
+        const uniqueCreditors = new Set();
+        members.forEach(m => {
+            if (m.to_phone_number || m.to_user_id) {
+                const creditorId = m.to_phone_number || m.to_user_id;
+                uniqueCreditors.add(creditorId);
+            }
+        });
+        return uniqueCreditors.size > 1 ? 'multiple' : 'solo';
+    },
+
+    /**
+     * Get split type for a sub-group (internal)
+     */
+    getSubGroupType: async (subGroupId) => {
+        const sgMembers = await GroupModel.getMembers(subGroupId);
+        return GroupService.getSplitType(sgMembers);
     },
 
     /**
@@ -151,15 +193,28 @@ const GroupService = {
             const subGroups = await GroupModel.getSubGroups(group.id);
 
             let total_sub_expense = 0;
+            let split_type = 'solo';
+
+            // If there are sub-groups, the split_type for the main group 
+            // is derived from the latest sub-group
+            if (subGroups.length > 0) {
+                const latestSubgroup = subGroups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+                const sgMembers = await GroupModel.getMembers(latestSubgroup.id);
+                split_type = GroupService.getSplitType(sgMembers);
+            }
+
             for (const sg of subGroups) {
                 total_sub_expense += (sg.total_expense || 0);
             }
 
             return {
                 ...group,
-                member_count: members.length,
-                sub_group_count: subGroups.length,
-                total_sub_expense,
+                total_amount: total_sub_expense,
+                total_expense: total_sub_expense,
+                type: split_type,
+                split_type: split_type,
+                total_member: members.length,
+                group_type: 'shared'
             };
         });
 
@@ -201,10 +256,33 @@ const GroupService = {
 
         const subGroupsWithDetails = await Promise.all(subGroups.map(async (sg) => {
             const sgMembers = await GroupModel.getMembers(sg.id);
-            return { ...sg, members: sgMembers };
+            const type = GroupService.getSplitType(sgMembers);
+            return {
+                id: sg.id,
+                name: sg.name,
+                total_amount: sg.total_expense || 0,
+                total_member: sgMembers.length,
+                type: type,
+                main_group_name: group.name
+            };
         }));
 
-        return { ...group, members, sub_groups: subGroupsWithDetails };
+        // Group level split_type: derive from members if it's a sub-group, 
+        // or from the latest sub-group if it's a parent group.
+        let group_split_type = GroupService.getSplitType(members);
+        if (subGroupsWithDetails.length > 0) {
+            const sortedSubgroups = [...subGroupsWithDetails].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+            group_split_type = sortedSubgroups[0].split_type;
+        }
+
+        return {
+            ...group,
+            total_amount: group.total_expense || 0,
+            type: group_split_type,
+            split_type: group_split_type,
+            members,
+            sub_groups: subGroupsWithDetails
+        };
     },
 
     /**
@@ -226,7 +304,14 @@ const GroupService = {
         if (updates.description !== undefined) allowed.description = updates.description;
         if (updates.total_expense !== undefined) allowed.total_expense = updates.total_expense;
 
-        return await GroupModel.update(groupId, allowed);
+        const updated = await GroupModel.update(groupId, allowed);
+        const type = await GroupService.getSubGroupType(groupId);
+        return {
+            id: updated.id,
+            name: updated.name,
+            total_amount: updated.total_expense || 0,
+            type: type
+        };
     },
 
     /**
@@ -255,7 +340,12 @@ const GroupService = {
         await Promise.all(members.map(m => GroupModel.removeMember(m.id)));
 
         await GroupModel.deleteById(groupId);
-        return group;
+        return {
+            id: group.id,
+            name: group.name,
+            total_amount: group.total_expense || 0,
+            type: group.parent_id ? 'solo' : 'multiple' // Simple fallback for deleted items
+        };
     },
 
     /**
@@ -382,6 +472,77 @@ const GroupService = {
         }
 
         await GroupModel.removeMember(memberId);
+    },
+
+    /**
+     * Refactored: Saves a multi-payer split into database as ONE consolidated group
+     */
+    saveSplitToDB: async (userId, parentId, expense_name, transactions, parentMembers, upiIds) => {
+        // Create ONE SubGroup representing the entire expense
+        let total_expense = 0;
+        transactions.forEach(t => total_expense += t.amount);
+
+        const subGroup = await GroupModel.create({
+            name: expense_name,
+            description: `Split settlement`,
+            created_by: userId,
+            parent_id: parentId,
+            total_expense: Math.round(total_expense * 100) / 100
+        });
+
+        // Loop through transactions and add each one as a "debt" member in this group
+        const createdMembers = [];
+        const { normalizePhone } = require('../utils/phoneUtils');
+
+        for (const tx of transactions) {
+            const fromNorm = normalizePhone(tx.from);
+            const toNorm = normalizePhone(tx.to);
+
+            // Find debtor and creditor in parent members with normalization
+            const debtor = parentMembers.find(m => normalizePhone(m.phone_number) === fromNorm || m.name === tx.from || m.user_id === tx.from) || { name: tx.from, phone_number: tx.from, user_id: '' };
+            const creditor = parentMembers.find(m => normalizePhone(m.phone_number) === toNorm || m.name === tx.to || m.user_id === tx.to) || { name: tx.to, phone_number: tx.to, user_id: '' };
+
+            // Determine UPI ID for creditor
+            let creditorUpiId = upiIds[tx.to] || '';
+            if (creditor.user_id) {
+                const userDoc = await UserModel.findById(creditor.user_id);
+                if (userDoc && !userDoc.upi_id && creditorUpiId) {
+                    await UserModel.updateById(creditor.user_id, { upi_id: creditorUpiId });
+                } else if (userDoc && userDoc.upi_id) {
+                    creditorUpiId = userDoc.upi_id;
+                }
+            }
+
+            // Create a member record that represents: Debtor owes Creditor $X
+            const memberDoc = await GroupModel.addMember({
+                group_id: subGroup.id,
+                user_id: debtor.user_id,
+                added_by: userId,
+                name: debtor.name,
+                phone_number: debtor.phone_number,
+                is_registered: !!debtor.user_id,
+                expense_amount: tx.amount,
+                // New directed debt fields:
+                to_user_id: creditor.user_id || '',
+                to_name: creditor.name,
+                to_phone_number: creditor.phone_number,
+                to_upi_id: creditorUpiId
+            });
+
+            createdMembers.push(memberDoc);
+        }
+
+        const type = GroupService.getSplitType(createdMembers);
+
+        return {
+            group: {
+                id: subGroup.id,
+                name: subGroup.name,
+                total_amount: subGroup.total_expense || 0,
+                type: type
+            },
+            members: createdMembers
+        };
     },
 };
 

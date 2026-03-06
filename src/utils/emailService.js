@@ -2,11 +2,13 @@ const nodemailer = require('nodemailer');
 require('dotenv').config();
 
 const transporter = nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-    },
+  host: process.env.MAIL_HOST || 'smtp.hostinger.com',
+  port: process.env.MAIL_PORT || 465,
+  secure: process.env.MAIL_PORT == 465, // true for 465, false for other ports
+  auth: {
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS,
+  },
 });
 
 /**
@@ -15,11 +17,11 @@ const transporter = nodemailer.createTransport({
  * @param {string} otp - 6-digit OTP
  */
 const sendOtpEmail = async (to, otp) => {
-    const mailOptions = {
-        from: `"Split Expense" <${process.env.SMTP_USER}>`,
-        to,
-        subject: 'Your OTP for Split Expense',
-        html: `
+  const mailOptions = {
+    from: `"Split Expense" <${process.env.SMTP_USER}>`,
+    to,
+    subject: 'Your OTP for Split Expense',
+    html: `
       <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 480px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08);">
         <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 32px 24px; text-align: center;">
           <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 600;">Split Expense</h1>
@@ -37,9 +39,9 @@ const sendOtpEmail = async (to, otp) => {
         </div>
       </div>
     `,
-    };
+  };
 
-    await transporter.sendMail(mailOptions);
+  await transporter.sendMail(mailOptions);
 };
 
 module.exports = { sendOtpEmail };

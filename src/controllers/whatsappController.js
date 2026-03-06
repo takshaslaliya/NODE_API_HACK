@@ -40,26 +40,7 @@ const disconnect = async (req, res) => {
     }
 };
 
-// ─── SEND MESSAGE ────────────────────────────────────────
-const sendMessage = async (req, res) => {
-    try {
-        const { phone_number, message } = req.body;
-        const file = req.file;
 
-        if (!phone_number) {
-            return res.status(400).json({ success: false, message: 'phone_number is required.' });
-        }
-
-        if (!message && !file) {
-            return res.status(400).json({ success: false, message: 'Either a message or an image is required.' });
-        }
-
-        const result = await WhatsAppService.sendMessage(req.user.id, phone_number, message || '', file);
-        return res.status(200).json({ success: true, message: 'Message sent.', data: result });
-    } catch (error) {
-        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
-    }
-};
 
 // ─── SEND PAYMENT REQUEST (BULK) ────────────────────────
 const sendPaymentRequest = async (req, res) => {
@@ -68,6 +49,17 @@ const sendPaymentRequest = async (req, res) => {
 
         if (!requests || !Array.isArray(requests) || requests.length === 0 || !message) {
             return res.status(400).json({ success: false, message: 'A requests array and a base message are required.' });
+        }
+
+        // 0. Check WhatsApp Connection early
+        const waStatus = WhatsAppService.getStatus(req.user.id);
+        if (waStatus.status !== 'connected') {
+            return res.status(400).json({
+                success: false,
+                message: waStatus.status === 'connecting' || waStatus.status === 'reconnecting'
+                    ? 'WhatsApp is currently reconnecting. Please wait a few seconds and try again.'
+                    : 'Please connect your WhatsApp number from the profile section first.'
+            });
         }
 
         // 1. Get sender's UPI ID and Name
@@ -79,19 +71,48 @@ const sendPaymentRequest = async (req, res) => {
         const senderName = encodeURIComponent(sender.full_name || sender.username);
 
         // 2. Process all requests concurrently
+        const UserModel = require('../models/userModel');
         const sendPromises = requests.map(async (reqItem) => {
-            const { phone_number, name, amount } = reqItem;
+            const {
+                phone_number,
+                name,
+                amount,
+                creditor_phone, // New: Find creditor by phone
+                upi_id: customUpi,
+                creditor_name: customCreditor
+            } = reqItem;
+
             if (!phone_number || !amount) return { phone_number, success: false, error: 'Missing phone_number or amount' };
 
             try {
-                // Generate personal UPI URI and QR Code
-                const upiUri = `upi://pay?pa=${sender.upi_id}&pn=${senderName}&am=${amount}&cu=INR`;
+                let targetUpi = customUpi;
+                let targetName = customCreditor;
+
+                // If creditor_phone is provided, look up the user's UPI and Name
+                if (creditor_phone) {
+                    const creditorUser = await UserModel.findByMobileNumber(creditor_phone);
+                    if (creditorUser && creditorUser.upi_id) {
+                        targetUpi = targetUpi || creditorUser.upi_id;
+                        targetName = targetName || creditorUser.full_name || creditorUser.username;
+                    }
+                }
+
+                // Fallback to Sender's profile if still nothing
+                targetUpi = targetUpi || sender.upi_id;
+                targetName = targetName ? encodeURIComponent(targetName) : senderName;
+
+                if (!targetUpi) return { phone_number, success: false, error: 'No UPI ID found for this creditor. They must set it in their profile.' };
+
+                // Generate UPI URI and QR Code
+                const upiUri = `upi://pay?pa=${targetUpi}&pn=${targetName}&am=${amount}&cu=INR`;
                 const qrBuffer = await QRCode.toBuffer(upiUri);
 
                 // Format Personal Message
                 let formattedMessage = message;
                 if (name) formattedMessage = formattedMessage.replace(/%name%/g, name);
                 formattedMessage = formattedMessage.replace(/%amount%/g, amount);
+                const displayCreditor = decodeURIComponent(targetName);
+                formattedMessage = formattedMessage.replace(/%creditor%/g, displayCreditor);
 
                 // Send Message via WhatsApp
                 const fileObj = { buffer: qrBuffer, mimetype: 'image/png' };
@@ -111,4 +132,4 @@ const sendPaymentRequest = async (req, res) => {
     }
 };
 
-module.exports = { connect, getStatus, disconnect, sendMessage, sendPaymentRequest };
+module.exports = { connect, getStatus, disconnect, sendPaymentRequest };
