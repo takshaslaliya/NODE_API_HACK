@@ -1,7 +1,7 @@
 const logger = require('./src/utils/logger'); // MUST BE AT THE VERY TOP to catch all logs
 const express = require('express');
 const cors = require('cors');
-const ngrok = require('@ngrok/ngrok');
+
 require('dotenv').config();
 
 const authRoutes = require('./src/routes/authRoutes');
@@ -85,18 +85,5 @@ app.listen(PORT, () => {
         console.error('❌ WhatsApp session restore failed:', err.message);
     });
 
-    // Connect ngrok
-    ngrok.connect({ addr: PORT, authtoken: process.env.NGROK_AUTHTOKEN })
-        .then((listener) => {
-            console.log(`🌐 Ngrok tunnel established at: ${listener.url()}`);
-            console.log(`📋 Public URL: ${listener.url()}\n`);
-        })
-        .catch((err) => {
-            if (err.message.includes('already online') || err.message.includes('ERR_NGROK_334')) {
-                console.log('🌐 Ngrok tunnel is already active on this port.');
-            } else {
-                console.error('❌ Ngrok connection failed:', err.message);
-                console.log('Server is still running locally.\n');
-            }
-        });
+
 });

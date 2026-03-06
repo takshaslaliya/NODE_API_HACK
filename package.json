@@ -11,7 +11,6 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@ngrok/ngrok": "^1.7.0",
     "baileys": "^7.0.0-rc.9",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
