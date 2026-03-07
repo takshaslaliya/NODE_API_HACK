@@ -280,7 +280,61 @@ const settleAllWithPerson = async (req, res) => {
     }
 };
 
+const notifyPaid = async (req, res) => {
+    try {
+        const userId = req.user.id;
+        const { id, amount } = req.body;
+
+        if (!id || !amount) {
+            return res.status(400).json({ success: false, message: 'Recipient ID/Phone and amount are required.' });
+        }
+
+        const user = await UserModel.findById(userId);
+        const senderName = user ? (user.full_name || user.username) : 'Someone';
+
+        // Find recipient to get their user_id if id is a phone
+        let recipientId = id;
+        let recipientName = 'User';
+
+        if (id.length < 15 && /^\d+$/.test(id.replace(/[+]/g, ''))) {
+            const recipientUser = await UserModel.findByMobileNumber(normalizePhone(id));
+            if (recipientUser) {
+                recipientId = recipientUser.$id || recipientUser.id;
+                recipientName = recipientUser.full_name || recipientUser.username;
+            } else {
+                return res.status(404).json({ success: false, message: 'Recipient not found in system.' });
+            }
+        } else {
+            const recipientUser = await UserModel.findById(id);
+            if (recipientUser) {
+                recipientName = recipientUser.full_name || recipientUser.username;
+            }
+        }
+
+        const NotificationService = require('../services/notificationService');
+        await NotificationService.sendNotification(userId, {
+            user_ids: [recipientId],
+            title: 'Payment Received Update',
+            message: `${senderName} has notified you that they paid ₹${amount}. Please verify and settle the balance.`
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: `Notification sent to ${recipientName}.`,
+            data: {
+                recipient: recipientName,
+                amount: amount
+            }
+        });
+
+    } catch (error) {
+        console.error('Error in notifyPaid:', error);
+        return res.status(500).json({ success: false, message: 'Internal server error' });
+    }
+};
+
 module.exports = {
     getPersonalSettlement,
-    settleAllWithPerson
+    settleAllWithPerson,
+    notifyPaid
 };

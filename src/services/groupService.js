@@ -17,7 +17,7 @@ const GroupService = {
         await GroupModel.addMember({
             group_id: group.id, user_id: userId, added_by: userId,
             name: creator ? creator.full_name : 'Unknown',
-            phone_number: creator ? creator.mobile_number : '',
+            phone_number: creator ? normalizePhone(creator.mobile_number) : '',
             is_registered: true, expense_amount: 0,
         });
         return group;
@@ -52,12 +52,12 @@ const GroupService = {
         });
 
         // Auto-add creator as member
-        const creatorExpense = members ? 0 : 0;
+        const normalizedCreatorPhone = creator ? normalizePhone(creator.mobile_number) : '';
         await GroupModel.addMember({
             group_id: subGroup.id, user_id: userId, added_by: userId,
             name: creator ? creator.full_name : 'Unknown',
-            phone_number: creator ? creator.mobile_number : '',
-            is_registered: true, expense_amount: creatorExpense,
+            phone_number: normalizedCreatorPhone,
+            is_registered: true, expense_amount: 0,
         });
 
         // Add members with their expense shares concurrently
@@ -66,8 +66,15 @@ const GroupService = {
             const memberPromises = members.map(async (m) => {
                 if (!m.phone_number || !m.name) return null;
 
-                // Check if registered
                 const normalizedM = normalizePhone(m.phone_number);
+
+                // SAFETY: Skip adding the creator/adder as a debtor member 
+                // in their own solo/sub-group split
+                if (normalizedM === normalizedCreatorPhone || (m.user_id && m.user_id === userId)) {
+                    return null;
+                }
+
+                // Check if registered
                 const registeredUser = await UserModel.findByEmailOrMobile(normalizedM);
                 const is_registered = !!registeredUser;
                 const linked_user_id = registeredUser ? (registeredUser.$id || registeredUser.id) : '';
@@ -79,7 +86,7 @@ const GroupService = {
                     // Explicitly set the creator as the creditor for these shares
                     to_user_id: userId,
                     to_name: creator ? creator.full_name : 'Unknown',
-                    to_phone_number: creator ? creator.mobile_number : '',
+                    to_phone_number: normalizedCreatorPhone,
                     to_upi_id: creator ? creator.upi_id : ''
                 });
             });

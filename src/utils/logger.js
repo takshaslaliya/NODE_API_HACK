@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const winston = require('winston');
+require('winston-daily-rotate-file');
 
 const logDir = path.join(__dirname, '../../logs');
 if (!fs.existsSync(logDir)) {
@@ -34,10 +35,16 @@ const logger = winston.createLogger({
         winston.format.printf(info => `[${info.timestamp}] ${info.level.toUpperCase()}: ${info.message}`)
     ),
     transports: [
-        new winston.transports.File({
-            filename: path.join(logDir, 'server.log'),
-            maxsize: 20 * 1024 * 1024, // 20MB
-            tailable: true
+        new winston.transports.DailyRotateFile({
+            filename: path.join(logDir, 'server-%DATE%.log'),
+            datePattern: 'YYYY-MM-DD',
+            zippedArchive: true,
+            maxSize: '20m',
+            maxFiles: '14d',
+            format: winston.format.combine(
+                winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
+                winston.format.printf(info => `[${info.timestamp}] ${info.level.toUpperCase()}: ${info.message}`)
+            )
         })
     ]
 });

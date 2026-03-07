@@ -11,4 +11,7 @@ router.get('/', settlementController.getPersonalSettlement);
 // POST /api/settlement/settle
 router.post('/settle', settlementController.settleAllWithPerson);
 
+// POST /api/settlement/notify-paid
+router.post('/notify-paid', settlementController.notifyPaid);
+
 module.exports = router;

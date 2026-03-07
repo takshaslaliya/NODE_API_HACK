@@ -325,34 +325,52 @@ const WhatsAppService = {
 
     disconnect: async (userId) => {
         const session = sessions[userId];
-        if (!session) { const err = new Error('No active WhatsApp session.'); err.statusCode = 404; throw err; }
+        const sessionDir = path.join(AUTH_DIR, userId);
 
-        // Disable auto-reconnect
-        session.reconnectEnabled = false;
-        if (session.reconnectTimer) clearTimeout(session.reconnectTimer);
-
-        // Tell WhatsApp servers to unlink the device
-        try {
-            console.log(`🚪 Logging out WhatsApp for user ${userId}...`);
-            await Promise.race([
-                session.socket.logout(),
-                new Promise(resolve => setTimeout(resolve, 5000)) // 5s timeout max
-            ]);
-        } catch (e) {
-            console.error(`⚠️ Error during WhatsApp logout for ${userId}:`, e.message);
+        if (!session && !fs.existsSync(sessionDir)) {
+            const err = new Error('No active WhatsApp session found.');
+            err.statusCode = 404;
+            throw err;
         }
 
-        // End local socket connection
-        try { session.socket.end(undefined); } catch (e) { }
+        if (session) {
+            // Disable auto-reconnect
+            session.reconnectEnabled = false;
+            if (session.reconnectTimer) {
+                clearTimeout(session.reconnectTimer);
+            }
 
-        // Clean up disk files
-        const sessionDir = path.join(AUTH_DIR, userId);
-        if (fs.existsSync(sessionDir)) fs.rmSync(sessionDir, { recursive: true, force: true });
+            // Tell WhatsApp servers to unlink the device (best effort)
+            try {
+                console.log(`🚪 Logging out WhatsApp for user ${userId}...`);
+                if (session.socket) {
+                    await Promise.race([
+                        session.socket.logout(),
+                        new Promise(resolve => setTimeout(resolve, 3000)) // 3s timeout
+                    ]);
+                }
+            } catch (e) {
+                console.error(`⚠️ Error during WhatsApp logout call for ${userId}:`, e.message);
+            }
 
-        delete sessions[userId];
+            // End local socket connection
+            try { if (session.socket) session.socket.end(undefined); } catch (e) { }
+
+            delete sessions[userId];
+        }
+
+        // Always clean up disk files if they exist
+        if (fs.existsSync(sessionDir)) {
+            try {
+                fs.rmSync(sessionDir, { recursive: true, force: true });
+            } catch (e) {
+                console.error(`⚠️ Failed to delete session directory for ${userId}:`, e.message);
+            }
+        }
+
         saveSessionMeta();
 
-        return { status: 'disconnected', message: 'WhatsApp disconnected and session cleared.' };
+        return { status: 'disconnected', message: 'WhatsApp session cleared and disconnected.' };
     },
 
     /**
