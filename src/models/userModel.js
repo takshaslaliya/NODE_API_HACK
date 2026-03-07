@@ -46,6 +46,8 @@ const UserModel = {
                 upi_id: doc.upi_id || '',
                 email_verified: doc.email_verified,
                 role: doc.role,
+                profile_photo_url: doc.profile_photo_url || '',
+                profile_photo_delete_url: doc.profile_photo_delete_url || '',
                 created_at: doc.$createdAt,
             };
         } catch (e) {
@@ -130,6 +132,8 @@ const UserModel = {
             upi_id: doc.upi_id || '',
             email_verified: doc.email_verified,
             role: doc.role,
+            profile_photo_url: doc.profile_photo_url || '',
+            profile_photo_delete_url: doc.profile_photo_delete_url || '',
             created_at: doc.$createdAt,
         };
     },
@@ -150,6 +154,8 @@ const UserModel = {
             upi_id: doc.upi_id || '',
             email_verified: doc.email_verified,
             role: doc.role,
+            profile_photo_url: doc.profile_photo_url || '',
+            profile_photo_delete_url: doc.profile_photo_delete_url || '',
         };
     },
 
@@ -167,6 +173,8 @@ const UserModel = {
             upi_id: doc.upi_id || '',
             email_verified: doc.email_verified,
             role: doc.role,
+            profile_photo_url: doc.profile_photo_url || '',
+            profile_photo_delete_url: doc.profile_photo_delete_url || '',
         };
     },
 
@@ -188,6 +196,8 @@ const UserModel = {
             upi_id: doc.upi_id || '',
             email_verified: doc.email_verified,
             role: doc.role,
+            profile_photo_url: doc.profile_photo_url || '',
+            profile_photo_delete_url: doc.profile_photo_delete_url || '',
             created_at: doc.$createdAt,
         }));
         return users;

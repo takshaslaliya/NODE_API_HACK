@@ -135,4 +135,56 @@ const loginOtpVerify = async (req, res) => {
     }
 };
 
-module.exports = { signup, verifyEmailOtp, resendOtp, login, loginOtpRequest, loginOtpVerify };
+// ─── FORGOT PASSWORD REQUEST ──────────────────────────────
+const forgotPasswordRequest = async (req, res) => {
+    try {
+        const { email } = req.body;
+        if (!email) {
+            return res.status(400).json({ success: false, message: 'Email is required.' });
+        }
+
+        await AuthService.forgotPasswordRequest(email);
+
+        return res.status(200).json({
+            success: true,
+            message: 'OTP sent to your email for password reset.',
+        });
+    } catch (error) {
+        console.error('Forgot password request error:', error);
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+// ─── FORGOT PASSWORD RESET ────────────────────────────────
+const forgotPasswordReset = async (req, res) => {
+    try {
+        const { email, otp, password } = req.body;
+        if (!email || !otp || !password) {
+            return res.status(400).json({
+                success: false,
+                message: 'All fields are required: email, otp, password',
+            });
+        }
+
+        await AuthService.forgotPasswordReset(email, otp, password);
+
+        return res.status(200).json({
+            success: true,
+            message: 'Password reset successfully. You can now login with your new password.',
+        });
+    } catch (error) {
+        console.error('Forgot password reset error:', error);
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+module.exports = {
+    signup,
+    verifyEmailOtp,
+    resendOtp,
+    login,
+    loginOtpRequest,
+    loginOtpVerify,
+    forgotPasswordRequest,
+    forgotPasswordReset
+};

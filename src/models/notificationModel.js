@@ -183,6 +183,31 @@ const NotificationModel = {
         } catch (e) {
             if (!e.message.includes('Attribute not found')) throw e;
         }
+    },
+
+    /**
+     * Count unread notifications for a user
+     */
+    countUnreadByUser: async (userId) => {
+        try {
+            const result = await databases.listDocuments(DATABASE_ID, NOTIFICATIONS_COLLECTION_ID, [
+                Query.equal('user_id', userId),
+                Query.equal('is_read', false),
+                Query.equal('status', 'sent'),
+                Query.limit(1) // We only need the total
+            ]);
+            return result.total;
+        } catch (e) {
+            if (e.message.includes('Attribute not found')) {
+                const result = await databases.listDocuments(DATABASE_ID, NOTIFICATIONS_COLLECTION_ID, [
+                    Query.equal('user_id', userId),
+                    Query.equal('is_read', false),
+                    Query.limit(1)
+                ]);
+                return result.total;
+            }
+            return 0;
+        }
     }
 };
 

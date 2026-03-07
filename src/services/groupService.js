@@ -1,6 +1,8 @@
 const GroupModel = require('../models/groupModel');
 const UserModel = require('../models/userModel');
 const { normalizePhone } = require('../utils/phoneUtils');
+const { uploadToImgbb } = require('../utils/imgbb');
+const { urlToBase64 } = require('../utils/imageUtils');
 
 const GroupService = {
     GroupModel, // Expose model for direct use in controllers if needed
@@ -74,6 +76,11 @@ const GroupService = {
                     group_id: subGroup.id, user_id: linked_user_id, added_by: userId,
                     name: m.name, phone_number: normalizedM,
                     is_registered, expense_amount: m.expense_amount || 0,
+                    // Explicitly set the creator as the creditor for these shares
+                    to_user_id: userId,
+                    to_name: creator ? creator.full_name : 'Unknown',
+                    to_phone_number: creator ? creator.mobile_number : '',
+                    to_upi_id: creator ? creator.upi_id : ''
                 });
             });
 
@@ -119,7 +126,9 @@ const GroupService = {
             ]);
 
             let total_sub_expense = 0;
-            for (const sg of subGroups) total_sub_expense += sg.total_expense || 0;
+            for (const sg of subGroups) {
+                total_sub_expense += (sg.total_expense || 0);
+            }
 
             let split_type = 'solo';
             if (subGroups.length > 0) {
@@ -135,7 +144,9 @@ const GroupService = {
                 type: split_type,
                 split_type: split_type,
                 total_member: members.length,
-                group_type: 'created'
+                group_type: 'created',
+                group_photo_url: group.group_photo_url || '',
+                group_photo_base64: group.group_photo_url ? await urlToBase64(group.group_photo_url) : ''
             };
         });
 
@@ -214,7 +225,9 @@ const GroupService = {
                 type: split_type,
                 split_type: split_type,
                 total_member: members.length,
-                group_type: 'shared'
+                group_type: 'shared',
+                group_photo_url: group.group_photo_url || '',
+                group_photo_base64: group.group_photo_url ? await urlToBase64(group.group_photo_url) : ''
             };
         });
 
@@ -280,6 +293,8 @@ const GroupService = {
             total_amount: group.total_expense || 0,
             type: group_split_type,
             split_type: group_split_type,
+            group_photo_url: group.group_photo_url || '',
+            group_photo_base64: group.group_photo_url ? await urlToBase64(group.group_photo_url) : '',
             members,
             sub_groups: subGroupsWithDetails
         };
@@ -304,13 +319,22 @@ const GroupService = {
         if (updates.description !== undefined) allowed.description = updates.description;
         if (updates.total_expense !== undefined) allowed.total_expense = updates.total_expense;
 
+        // Handle group photo upload
+        if (updates.group_photo && updates.group_photo.buffer) {
+            const uploadResult = await uploadToImgbb(updates.group_photo.buffer, updates.group_photo.originalname || `group_${groupId}_photo`);
+            allowed.group_photo_url = uploadResult.url;
+            allowed.group_photo_delete_url = uploadResult.delete_url;
+        }
+
         const updated = await GroupModel.update(groupId, allowed);
         const type = await GroupService.getSubGroupType(groupId);
         return {
             id: updated.id,
             name: updated.name,
             total_amount: updated.total_expense || 0,
-            type: type
+            type: type,
+            group_photo_url: updated.group_photo_url || '',
+            group_photo_base64: updated.group_photo_url ? await urlToBase64(updated.group_photo_url) : ''
         };
     },
 
@@ -375,9 +399,16 @@ const GroupService = {
         const is_registered = !!registeredUser;
         const linked_user_id = registeredUser ? (registeredUser.$id || registeredUser.id) : '';
 
+        const creator = await UserModel.findById(userId);
+
         return await GroupModel.addMember({
             group_id: groupId, user_id: linked_user_id, added_by: userId,
             name, phone_number: normalizedPhone, is_registered, expense_amount: expense_amount || 0,
+            // Explicitly set the adder as the creditor if an expense is provided
+            to_user_id: expense_amount > 0 ? userId : '',
+            to_name: expense_amount > 0 ? (creator ? creator.full_name : 'Unknown') : '',
+            to_phone_number: expense_amount > 0 ? (creator ? creator.mobile_number : '') : '',
+            to_upi_id: expense_amount > 0 ? (creator ? creator.upi_id : '') : ''
         });
     },
 

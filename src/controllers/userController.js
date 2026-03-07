@@ -27,7 +27,8 @@ const getDashboard = async (req, res) => {
 const updateProfile = async (req, res) => {
     try {
         const { full_name, username, mobile_number, upi_id } = req.body;
-        const user = await UserService.updateProfile(req.user.id, { full_name, username, mobile_number, upi_id });
+        const profile_photo = req.file;
+        const user = await UserService.updateProfile(req.user.id, { full_name, username, mobile_number, upi_id, profile_photo });
         return res.status(200).json({
             success: true,
             message: 'Profile updated successfully.',

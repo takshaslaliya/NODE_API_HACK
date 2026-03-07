@@ -9,7 +9,7 @@ echo "🚀 Starting deployment to Hostinger..."
 SERVER_USER="u914595671"
 SERVER_IP="145.79.210.77"
 SERVER_PORT="65002"
-REMOTE_DIR="domains/slateblue-wildcat-506487.hostingersite.com/nodejs"
+REMOTE_DIR="domains/aurotech.tech/nodejs"
 
 # Note: The password should be set via environment variable for security,
 # e.g., SSHPASS='your_password' ./deploy.sh
@@ -28,4 +28,4 @@ sshpass -e ssh -o StrictHostKeyChecking=no -p $SERVER_PORT $SERVER_USER@$SERVER_
 echo "🔄 Restarting the Passenger Node.js app..."
 sshpass -e ssh -o StrictHostKeyChecking=no -p $SERVER_PORT $SERVER_USER@$SERVER_IP "mkdir -p $REMOTE_DIR/tmp && touch $REMOTE_DIR/tmp/restart.txt"
 
-echo "✅ Deployment complete! Your app is now live at https://slateblue-wildcat-506487.hostingersite.com"
+echo "✅ Deployment complete! Your app is now live at aurotech.tech"

@@ -190,12 +190,58 @@ const AuthService = {
             otp_expires_at: null
         });
 
-        const token = AuthService._generateToken(user);
         return {
             token,
             type: user.role,
             user: AuthService._sanitizeUser(user),
         };
+    },
+
+    /**
+     * Request OTP for password reset
+     */
+    forgotPasswordRequest: async (email) => {
+        const user = await UserModel.findByEmail(email);
+        if (!user) {
+            const err = new Error('User with this email does not exist.');
+            err.statusCode = 404;
+            throw err;
+        }
+
+        const otp = generateOtp();
+        await UserModel.updateById(user.$id || user.id, {
+            otp_code: otp,
+            otp_expires_at: Date.now() + (10 * 60 * 1000) // 10 minutes for password reset
+        });
+
+        await sendOtpEmail(email, otp);
+    },
+
+    /**
+     * Reset password using OTP
+     */
+    forgotPasswordReset: async (email, otp, newPassword) => {
+        const user = await UserModel.findByEmail(email);
+        if (!user) {
+            const err = new Error('User not found.');
+            err.statusCode = 404;
+            throw err;
+        }
+
+        if (!user.otp_code || user.otp_code !== String(otp) || Date.now() > user.otp_expires_at) {
+            const err = new Error('Invalid or expired OTP.');
+            err.statusCode = 400;
+            throw err;
+        }
+
+        const salt = await bcrypt.genSalt(BCRYPT_SALT_ROUNDS);
+        const hashedPassword = await bcrypt.hash(newPassword, salt);
+
+        await UserModel.updateById(user.$id || user.id, {
+            password: hashedPassword,
+            otp_code: '',
+            otp_expires_at: null
+        });
     },
 
     // ─── INTERNAL HELPERS ─────────────────────────────────

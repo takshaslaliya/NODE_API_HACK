@@ -11,6 +11,7 @@ const groupRoutes = require('./src/routes/groupRoutes');
 const whatsappRoutes = require('./src/routes/whatsappRoutes');
 const achievementsRoutes = require('./src/routes/achievementsRoutes');
 const splitRoutes = require('./src/routes/splitRoutes');
+const settlementRoutes = require('./src/routes/settlementRoutes');
 const WhatsAppService = require('./src/services/whatsappService');
 
 const app = express();
@@ -21,7 +22,6 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Request/Response Logger
 app.use((req, res, next) => {
     const start = Date.now();
     const originalJson = res.json.bind(res);
@@ -33,7 +33,7 @@ app.use((req, res, next) => {
         if (logBody.password) logBody.password = '***';
         if (logBody.old_password) logBody.old_password = '***';
         if (logBody.new_password) logBody.new_password = '***';
-        console.log('   Body:', JSON.stringify(logBody));
+        console.log('   Body:', logBody);
     }
 
     // Intercept response to log it
@@ -41,7 +41,7 @@ app.use((req, res, next) => {
         const duration = Date.now() - start;
         const status = res.statusCode;
         const icon = status < 400 ? '✅' : '❌';
-        console.log(`${icon} ${status} (${duration}ms)`, JSON.stringify(body));
+        console.log(`${icon} ${status} (${duration}ms)`, body);
         return originalJson(body);
     };
 
@@ -56,10 +56,11 @@ app.use('/api/groups', groupRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/achievements', achievementsRoutes);
 app.use('/api/split', splitRoutes);
+app.use('/api/settlement', settlementRoutes);
 
 // Health check
 app.get('/', (req, res) => {
-    res.json({ success: true, message: 'Split Expense API is running thank you fro visting🚀' });
+    res.json({ success: true, message: 'Split Expense API is running thank you fro vistings🚀' });
 });
 
 // 404 handler

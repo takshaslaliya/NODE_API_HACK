@@ -11,6 +11,9 @@ router.post('/check-status', checkStatus);
 // All user routes below require authentication
 router.use(authMiddleware);
 
+const multer = require('multer');
+const upload = multer({ storage: multer.memoryStorage() });
+
 // GET /api/user/profile
 router.get('/profile', getProfile);
 
@@ -18,7 +21,7 @@ router.get('/profile', getProfile);
 router.get('/dashboard', getDashboard);
 
 // PUT /api/user/profile
-router.put('/profile', updateProfile);
+router.put('/profile', upload.single('photo'), updateProfile);
 
 // PUT /api/user/change-password
 router.put('/change-password', changePassword);

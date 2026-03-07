@@ -14,6 +14,11 @@
             "date": 1772787488728,
             "name": "/home/taksh/Documents/split_expense/logs/server-2026-03-06.log",
             "hash": "8228ab7d8fdca2add697032484623f15edea4abf833cf6902abb1bd7adba94f4"
+        },
+        {
+            "date": 1772828720448,
+            "name": "/home/taksh/Documents/split_expense/logs/server-2026-03-07.log",
+            "hash": "ae106333c9b9e9e63ebf01994e35ed6ad66d6168422b84f73a72ee5275947020"
         }
     ],
     "hashType": "sha256"

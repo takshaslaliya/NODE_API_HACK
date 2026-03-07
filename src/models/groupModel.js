@@ -15,7 +15,10 @@ const GroupModel = {
         return {
             id: doc.$id, name: doc.name, created_by: doc.created_by,
             description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0, created_at: doc.$createdAt,
+            total_expense: doc.total_expense || 0,
+            group_photo_url: doc.group_photo_url || '',
+            group_photo_delete_url: doc.group_photo_delete_url || '',
+            created_at: doc.$createdAt,
         };
     },
 
@@ -25,7 +28,10 @@ const GroupModel = {
             return {
                 id: doc.$id, name: doc.name, created_by: doc.created_by,
                 description: doc.description, parent_id: doc.parent_id || null,
-                total_expense: doc.total_expense || 0, created_at: doc.$createdAt,
+                total_expense: doc.total_expense || 0,
+                group_photo_url: doc.group_photo_url || '',
+                group_photo_delete_url: doc.group_photo_delete_url || '',
+                created_at: doc.$createdAt,
             };
         } catch (e) {
             if (e.code === 404) return null;
@@ -41,7 +47,10 @@ const GroupModel = {
         return result.documents.map(doc => ({
             id: doc.$id, name: doc.name, created_by: doc.created_by,
             description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0, created_at: doc.$createdAt,
+            total_expense: doc.total_expense || 0,
+            group_photo_url: doc.group_photo_url || '',
+            group_photo_delete_url: doc.group_photo_delete_url || '',
+            created_at: doc.$createdAt,
         }));
     },
 
@@ -53,7 +62,10 @@ const GroupModel = {
         return result.documents.map(doc => ({
             id: doc.$id, name: doc.name, created_by: doc.created_by,
             description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0, created_at: doc.$createdAt,
+            total_expense: doc.total_expense || 0,
+            group_photo_url: doc.group_photo_url || '',
+            group_photo_delete_url: doc.group_photo_delete_url || '',
+            created_at: doc.$createdAt,
         }));
     },
 
@@ -62,7 +74,10 @@ const GroupModel = {
         return {
             id: doc.$id, name: doc.name, created_by: doc.created_by,
             description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0, created_at: doc.$createdAt,
+            total_expense: doc.total_expense || 0,
+            group_photo_url: doc.group_photo_url || '',
+            group_photo_delete_url: doc.group_photo_delete_url || '',
+            created_at: doc.$createdAt,
         };
     },
 

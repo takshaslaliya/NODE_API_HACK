@@ -64,7 +64,8 @@ const getGroupDetails = async (req, res) => {
 
 const updateGroup = async (req, res) => {
     try {
-        const group = await GroupService.updateGroup(req.user.id, req.params.id, req.body);
+        const updates = { ...req.body, group_photo: req.file };
+        const group = await GroupService.updateGroup(req.user.id, req.params.id, updates);
         return res.status(200).json({ success: true, message: 'Group updated successfully.', data: group });
     } catch (error) {
         return res.status(error.statusCode || 500).json({ success: false, message: error.message });

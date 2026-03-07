@@ -18,4 +18,4 @@ echo ""
 
 # Ensure the logs directory exists, then tail the most recent file matching 'server-*.log'
 sshpass -e ssh -p $SSH_PORT $USER@$SERVER_IP \
-  "mkdir -p $PROJECT_DIR/logs && cd $PROJECT_DIR/logs && ls -t server-*.log 2>/dev/null | head -n 1 | xargs -I {} tail -f {}"
+  "mkdir -p $PROJECT_DIR/logs && cd $PROJECT_DIR/logs && (ls -t server.log 2>/dev/null || ls -t server-*.log 2>/dev/null) | head -n 1 | xargs -I {} tail -f {}"

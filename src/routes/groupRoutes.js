@@ -9,6 +9,9 @@ const {
     updateMemberStatus, removeMember,
 } = require('../controllers/groupController');
 
+const multer = require('multer');
+const upload = multer({ storage: multer.memoryStorage() });
+
 router.use(authMiddleware);
 
 // Groups
@@ -16,7 +19,7 @@ router.post('/', roleMiddleware(ROLES.USER), createGroup);
 router.get('/', getMyGroups);
 router.get('/shared', getSharedGroups);
 router.get('/:id', getGroupDetails);
-router.put('/:id', updateGroup);
+router.put('/:id', upload.single('photo'), updateGroup);
 router.delete('/:id', deleteGroup);
 
 // Sub-groups

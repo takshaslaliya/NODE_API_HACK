@@ -7,6 +7,8 @@ const {
     login,
     loginOtpRequest,
     loginOtpVerify,
+    forgotPasswordRequest,
+    forgotPasswordReset,
 } = require('../controllers/authController');
 
 // POST /api/auth/signup
@@ -26,5 +28,11 @@ router.post('/login-otp-request', loginOtpRequest);
 
 // POST /api/auth/login-otp-verify
 router.post('/login-otp-verify', loginOtpVerify);
+
+// POST /api/auth/forgot-password/request
+router.post('/forgot-password/request', forgotPasswordRequest);
+
+// POST /api/auth/forgot-password/reset
+router.post('/forgot-password/reset', forgotPasswordReset);
 
 module.exports = router;

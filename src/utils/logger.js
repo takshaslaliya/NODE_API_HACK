@@ -1,21 +1,29 @@
 const fs = require('fs');
 const path = require('path');
 const winston = require('winston');
-require('winston-daily-rotate-file');
 
 const logDir = path.join(__dirname, '../../logs');
 if (!fs.existsSync(logDir)) {
     fs.mkdirSync(logDir);
 }
 
-const transport = new winston.transports.DailyRotateFile({
-    filename: 'server-%DATE%.log',
-    dirname: logDir,
-    datePattern: 'YYYY-MM-DD',
-    zippedArchive: true,
-    maxSize: '20m',
-    maxFiles: '14d'
-});
+const stripBase64 = (obj) => {
+    if (!obj || typeof obj !== 'object') return obj;
+    try {
+        if (Array.isArray(obj)) return obj.map(stripBase64);
+        const newObj = { ...obj };
+        for (const key in newObj) {
+            if (typeof key === 'string' && key.toLowerCase().includes('base64')) {
+                newObj[key] = '[STRIPPED DATA]';
+            } else if (newObj[key] && typeof newObj[key] === 'object') {
+                newObj[key] = stripBase64(newObj[key]);
+            }
+        }
+        return newObj;
+    } catch (e) {
+        return '[Serialization Error]';
+    }
+};
 
 const logger = winston.createLogger({
     level: 'info',
@@ -26,32 +34,55 @@ const logger = winston.createLogger({
         winston.format.printf(info => `[${info.timestamp}] ${info.level.toUpperCase()}: ${info.message}`)
     ),
     transports: [
-        transport,
-        new winston.transports.Console() // Keep console output for local dev
+        new winston.transports.File({
+            filename: path.join(logDir, 'server.log'),
+            maxsize: 20 * 1024 * 1024, // 20MB
+            tailable: true
+        })
     ]
 });
 
-// Override console methods to capture all terminal logs (including imported libraries)
-const originalLog = console.log;
-const originalError = console.error;
-const originalWarn = console.warn;
-const originalInfo = console.info;
+// Override console methods to capture all terminal logs
+const originalLog = console.log.bind(console);
+const originalError = console.error.bind(console);
+const originalWarn = console.warn.bind(console);
+const originalInfo = console.info.bind(console);
+
+const formatArgs = (args) => {
+    return args.map(a => {
+        if (typeof a === 'object') {
+            try {
+                return JSON.stringify(stripBase64(a));
+            } catch (e) {
+                return '[Unstringifiable Object]';
+            }
+        }
+        let str = String(a);
+        if (str.length > 500 && (str.includes('base64') || str.includes('data:image'))) {
+            str = str.replace(/data:image\/[^;]+;base64,[^"\s]*/g, '[STRIPPED_BASE64]');
+        }
+        return str;
+    }).join(' ');
+};
 
 console.log = function (...args) {
-    logger.info(args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' '));
-    // originalLog.apply(console, args); // Transport console already handles this
+    logger.info(formatArgs(args));
+    originalLog(...args);
 };
 
 console.error = function (...args) {
-    logger.error(args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' '));
+    logger.error(formatArgs(args));
+    originalError(...args);
 };
 
 console.warn = function (...args) {
-    logger.warn(args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' '));
+    logger.warn(formatArgs(args));
+    originalWarn(...args);
 };
 
 console.info = function (...args) {
-    logger.info(args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' '));
+    logger.info(formatArgs(args));
+    originalInfo(...args);
 };
 
 module.exports = logger;

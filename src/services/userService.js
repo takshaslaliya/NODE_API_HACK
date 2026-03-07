@@ -3,6 +3,8 @@ const GroupModel = require('../models/groupModel');
 const bcrypt = require('bcryptjs');
 const { ROLES, BCRYPT_SALT_ROUNDS } = require('../config/constants');
 const { normalizePhone } = require('../utils/phoneUtils');
+const { uploadToImgbb } = require('../utils/imgbb');
+const { urlToBase64 } = require('../utils/imageUtils');
 
 /**
  * User Service — business logic for user profile management
@@ -23,18 +25,34 @@ const UserService = {
         const userGroups = await GroupModel.findByCreator(userId);
         const total_splits = userGroups.filter(g => !g.parent_id).length;
 
+
+        // Convert photo to base64 for response
+        if (user.profile_photo_url) {
+            user.profile_photo_base64 = await urlToBase64(user.profile_photo_url);
+        }
+
         return { ...user, total_splits };
     },
 
     /**
      * Update own profile
      */
-    updateProfile: async (userId, { full_name, username, mobile_number, upi_id }) => {
+    updateProfile: async (userId, { full_name, username, mobile_number, upi_id, profile_photo }) => {
         const updates = {};
         if (full_name) updates.full_name = full_name;
         if (username) updates.username = username;
         if (mobile_number) updates.mobile_number = mobile_number;
         if (upi_id !== undefined) updates.upi_id = upi_id;
+
+        // Handle profile photo upload
+        if (profile_photo && profile_photo.buffer) {
+            const uploadResult = await uploadToImgbb(profile_photo.buffer, profile_photo.originalname || `user_${userId}_photo`);
+            updates.profile_photo_url = uploadResult.url;
+            updates.profile_photo_delete_url = uploadResult.delete_url;
+
+            // Note: In a production app, we would ideally call the delete_url of the OLD photo here.
+            // But since ImgBB delete URLs are usually web pages, we'll just skip the automated deletion for now.
+        }
 
         if (Object.keys(updates).length === 0) {
             const err = new Error('No fields to update.');
@@ -42,7 +60,14 @@ const UserService = {
             throw err;
         }
 
-        return await UserModel.updateById(userId, updates);
+        const updatedUser = await UserModel.updateById(userId, updates);
+
+        // Convert new photo to base64 for response
+        if (updatedUser.profile_photo_url) {
+            updatedUser.profile_photo_base64 = await urlToBase64(updatedUser.profile_photo_url);
+        }
+
+        return updatedUser;
     },
 
     /**
@@ -83,10 +108,12 @@ const UserService = {
 
         // Parallelize fetching all components of the dashboard
         const normalizedPhone = normalizePhone(user.mobile_number);
-        const [myMemberDocs, myCreatedGroups, waStatus] = await Promise.all([
+        const NotificationModel = require('../models/notificationModel');
+        const [myMemberDocs, myCreatedGroups, waStatus, unread_notifications_count] = await Promise.all([
             GroupModel.getMemberDocsByUser(userId, normalizedPhone),
             GroupModel.findByCreator(userId),
-            require('./whatsappService').getStatus(userId)
+            require('./whatsappService').getStatus(userId),
+            NotificationModel.countUnreadByUser(userId)
         ]);
 
         // 1. Calculate money I owe to others
@@ -145,11 +172,14 @@ const UserService = {
                 email: user.email,
                 mobile_number: user.mobile_number,
                 upi_id: user.upi_id,
+                profile_photo_url: user.profile_photo_url || '',
+                profile_photo_base64: user.profile_photo_url ? await urlToBase64(user.profile_photo_url) : '',
                 whatsapp_connected: waStatus.status === 'connected',
             },
             money_to_send,
             money_to_receive,
-            recent_groups
+            recent_groups,
+            unread_notifications_count
         };
     },
 

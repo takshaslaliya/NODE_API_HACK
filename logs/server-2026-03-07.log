@@ -1,0 +1,3 @@
+[2026-03-07 01:55:20] INFO: 
+📥 GET /api/settlement
+[2026-03-07 01:55:20] INFO: ❌ 404 (34ms) {"success":false,"message":"Route not found"}
