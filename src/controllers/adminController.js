@@ -90,4 +90,14 @@ const resetUserPassword = async (req, res) => {
     }
 };
 
-module.exports = { getAllUsers, getActiveWhatsAppSessions, getUserById, updateUserRole, updateUser, deleteUser, resetUserPassword };
+// ─── GET APP STATISTICS ─────────────────────────────────
+const getStats = async (req, res) => {
+    try {
+        const data = await AdminService.getAppStats();
+        return res.status(200).json({ success: true, data });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+module.exports = { getAllUsers, getActiveWhatsAppSessions, getUserById, updateUserRole, updateUser, deleteUser, resetUserPassword, getStats };

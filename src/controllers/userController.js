@@ -75,4 +75,73 @@ const getMemberName = async (req, res) => {
     }
 };
 
-module.exports = { getProfile, getDashboard, updateProfile, changePassword, checkStatus, getMemberName };
+// ─── GET MONTHLY STATISTICS ─────────────────────────────
+const getMonthlyStats = async (req, res) => {
+    try {
+        const stats = await UserService.getMonthlyStats(req.user.id);
+        return res.status(200).json({ success: true, data: stats });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+// ─── ADD PERSONAL EXPENSE ────────────────────────────────
+const addPersonalExpense = async (req, res) => {
+    try {
+        const { name, amount, type, date, category, description } = req.body;
+        if (!name || amount === undefined) return res.status(400).json({ success: false, message: 'Name and amount are required.' });
+        const result = await UserService.addPersonalExpense(req.user.id, { name, amount: parseFloat(amount), type, date, category, description });
+        return res.status(201).json({ success: true, message: 'Personal expense recorded.', data: result });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+// ─── GET PERSONAL EXPENSES ───────────────────────────────
+const getPersonalExpenses = async (req, res) => {
+    try {
+        const result = await UserService.getPersonalExpenses(req.user.id);
+        return res.status(200).json({ success: true, data: result });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+// ─── UPDATE PERSONAL EXPENSE ─────────────────────────────
+const updatePersonalExpense = async (req, res) => {
+    try {
+        const result = await UserService.updatePersonalExpense(req.user.id, req.params.id, req.body);
+        return res.status(200).json({ success: true, message: 'Expense updated successfully.', data: result });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+// ─── GET MONTHLY DETAILS ────────────────────────────────
+const getMonthlyDetails = async (req, res) => {
+    try {
+        const { month } = req.params;
+        if (!month) return res.status(400).json({ success: false, message: 'Month is required (YYYY-MM).' });
+        const result = await UserService.getMonthlyDetails(req.user.id, month);
+        return res.status(200).json({ success: true, data: result });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+// ─── DELETE PERSONAL EXPENSE ─────────────────────────────
+const deletePersonalExpense = async (req, res) => {
+    try {
+        await UserService.deletePersonalExpense(req.user.id, req.params.id);
+        return res.status(200).json({ success: true, message: 'Expense deleted successfully.' });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+module.exports = { 
+    getProfile, getDashboard, updateProfile, changePassword, 
+    checkStatus, getMemberName, getMonthlyStats, getMonthlyDetails, 
+    addPersonalExpense, getPersonalExpenses, updatePersonalExpense,
+    deletePersonalExpense
+};

@@ -36,7 +36,9 @@ const GroupService = {
         }
 
         // Verify caller is a member of the parent group
-        const isMember = await GroupModel.findMember(parentId, userId);
+        const user = await UserModel.findById(userId);
+        const normalizedPhone = user ? normalizePhone(user.mobile_number) : '';
+        const isMember = await GroupModel.findMember(parentId, userId, normalizedPhone);
         if (!isMember && parent.created_by !== userId) {
             const err = new Error('You are not a member of the parent group.');
             err.statusCode = 403;
@@ -92,7 +94,26 @@ const GroupService = {
             });
 
             const results = await Promise.all(memberPromises);
-            addedMembers.push(...results.filter(m => m !== null));
+            const validAddedMembers = results.filter(m => m !== null);
+            addedMembers.push(...validAddedMembers);
+
+            // Auto-add members to parent group if they aren't already there
+            if (parent.id) {
+                await Promise.all(validAddedMembers.map(async (m) => {
+                    const isParentMember = await GroupModel.findMember(parent.id, m.user_id, m.phone_number);
+                    if (!isParentMember) {
+                        await GroupModel.addMember({
+                            group_id: parent.id,
+                            user_id: m.user_id,
+                            added_by: userId,
+                            name: m.name,
+                            phone_number: m.phone_number,
+                            is_registered: m.is_registered,
+                            expense_amount: 0
+                        });
+                    }
+                }));
+            }
         }
 
         const type = GroupService.getSplitType(addedMembers);
@@ -112,21 +133,30 @@ const GroupService = {
         const user = await UserModel.findById(userId);
         const normalizedPhone = user ? normalizePhone(user.mobile_number) : '';
 
+        // 1. Find all group IDs where the user is a member or creator
         const [groupIds, createdGroups] = await Promise.all([
             GroupModel.getGroupsByUser(userId, normalizedPhone),
             GroupModel.findByCreator(userId)
         ]);
-        const allGroupIds = [...new Set([...groupIds, ...createdGroups.map(g => g.id)])];
+        const allInterestGroupIds = [...new Set([...groupIds, ...createdGroups.map(g => g.id)])];
 
-        // Fetch all groups concurrently
-        const groupFetchPromises = allGroupIds.map(gId => GroupModel.findById(gId));
-        const fetchedGroups = await Promise.all(groupFetchPromises);
+        // 2. Fetch those groups to find their parents
+        const rawGroups = await Promise.all(allInterestGroupIds.map(id => GroupModel.findById(id)));
+        
+        // 3. Resolve to TOP-LEVEL group IDs
+        const topLevelIdSet = new Set();
+        for (const g of rawGroups) {
+            if (g) topLevelIdSet.add(g.parent_id || g.id);
+        }
 
-        // Filter valid top-level groups (Must be creator and no parent)
-        const topLevelGroups = fetchedGroups.filter(g => g && !g.parent_id && g.created_by === userId);
+        // 4. Fetch the unique top-level groups
+        const topLevelGroupsResult = await Promise.all([...topLevelIdSet].map(id => GroupModel.findById(id)));
+        
+        // 5. Filter for groups CREATED by the user
+        const myTopLevelGroups = topLevelGroupsResult.filter(g => g && g.created_by === userId);
 
-        // Concurrently fetch members and sub-groups for each top-level group
-        const enrichedGroupsPromises = topLevelGroups.map(async (group) => {
+        // 6. Enrich each top-level group
+        const enrichedGroupsPromises = myTopLevelGroups.map(async (group) => {
             const [members, subGroups] = await Promise.all([
                 GroupModel.getMembers(group.id),
                 GroupModel.getSubGroups(group.id)
@@ -139,10 +169,25 @@ const GroupService = {
 
             let split_type = 'solo';
             if (subGroups.length > 0) {
-                const latestSubgroup = subGroups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+                const sortedSgs = subGroups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+                const latestSubgroup = sortedSgs[0];
                 const sgMembers = await GroupModel.getMembers(latestSubgroup.id);
                 split_type = GroupService.getSplitType(sgMembers);
             }
+
+            const subGroupsWithDetails = await Promise.all(subGroups.map(async (sg) => {
+                const sgMembers = await GroupModel.getMembers(sg.id);
+                const type = GroupService.getSplitType(sgMembers);
+                return {
+                    id: sg.id,
+                    name: sg.name,
+                    total_amount: sg.total_expense || 0,
+                    total_member: sgMembers.length,
+                    type: type,
+                    main_group_name: group.name,
+                    created_at: sg.created_at
+                };
+            }));
 
             return {
                 ...group,
@@ -153,13 +198,12 @@ const GroupService = {
                 total_member: members.length,
                 group_type: 'created',
                 group_photo_url: group.group_photo_url || '',
-                group_photo_base64: group.group_photo_url ? await urlToBase64(group.group_photo_url) : ''
+                group_photo_base64: group.group_photo_url ? await urlToBase64(group.group_photo_url) : '',
+                sub_groups: subGroupsWithDetails
             };
         });
 
         const groups = await Promise.all(enrichedGroupsPromises);
-
-        // Sort by created_at descending just in case Promise.all changed ordering
         return groups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     },
 
@@ -191,32 +235,44 @@ const GroupService = {
      * Get groups where the user is a member but NOT the creator
      */
     getSharedGroups: async (userId) => {
-        // 1. Find all group IDs where the user is a member
         const user = await UserModel.findById(userId);
         const normalizedPhone = user ? normalizePhone(user.mobile_number) : '';
 
-        const groupIds = await GroupModel.getGroupsByUser(userId, normalizedPhone);
-        if (!groupIds || groupIds.length === 0) return [];
+        // 1. Find all group IDs where the user is a member or creator
+        const [groupIds, createdGroups] = await Promise.all([
+            GroupModel.getGroupsByUser(userId, normalizedPhone),
+            GroupModel.findByCreator(userId)
+        ]);
+        const allInterestGroupIds = [...new Set([...groupIds, ...createdGroups.map(g => g.id)])];
 
-        // 2. Fetch those specific groups
-        const groupsPromises = groupIds.map(id => GroupModel.findById(id));
-        const rawGroups = await Promise.all(groupsPromises);
+        // 2. Fetch those groups to find their parents
+        const rawInterestGroups = await Promise.all(allInterestGroupIds.map(id => GroupModel.findById(id)));
+        
+        // 3. Resolve to TOP-LEVEL group IDs
+        const topLevelIdSet = new Set();
+        for (const g of rawInterestGroups) {
+            if (g) topLevelIdSet.add(g.parent_id || g.id);
+        }
 
-        // 3. Filter out groups the user actually created or nulls
-        const sharedGroups = rawGroups.filter(g => g && g.created_by !== userId && !g.parent_id);
+        // 4. Fetch the unique top-level groups
+        const topLevelGroupsResult = await Promise.all([...topLevelIdSet].map(id => GroupModel.findById(id)));
+        
+        // 5. Filter for groups NOT created by the user
+        const sharedTopLevelGroups = topLevelGroupsResult.filter(g => g && g.created_by !== userId);
 
-        // 4. Enrich them with member counts, etc.
-        const enrichedGroupsPromises = sharedGroups.map(async (group) => {
-            const members = await GroupModel.getMembers(group.id);
-            const subGroups = await GroupModel.getSubGroups(group.id);
+        // 6. Enrich them
+        const enrichedGroupsPromises = sharedTopLevelGroups.map(async (group) => {
+            const [members, subGroups] = await Promise.all([
+                GroupModel.getMembers(group.id),
+                GroupModel.getSubGroups(group.id)
+            ]);
 
             let total_sub_expense = 0;
             let split_type = 'solo';
 
-            // If there are sub-groups, the split_type for the main group 
-            // is derived from the latest sub-group
             if (subGroups.length > 0) {
-                const latestSubgroup = subGroups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+                const sortedSgs = subGroups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+                const latestSubgroup = sortedSgs[0];
                 const sgMembers = await GroupModel.getMembers(latestSubgroup.id);
                 split_type = GroupService.getSplitType(sgMembers);
             }
@@ -224,6 +280,20 @@ const GroupService = {
             for (const sg of subGroups) {
                 total_sub_expense += (sg.total_expense || 0);
             }
+
+            const subGroupsWithDetails = await Promise.all(subGroups.map(async (sg) => {
+                const sgMembers = await GroupModel.getMembers(sg.id);
+                const type = GroupService.getSplitType(sgMembers);
+                return {
+                    id: sg.id,
+                    name: sg.name,
+                    total_amount: sg.total_expense || 0,
+                    total_member: sgMembers.length,
+                    type: type,
+                    main_group_name: group.name,
+                    created_at: sg.created_at
+                };
+            }));
 
             return {
                 ...group,
@@ -234,7 +304,8 @@ const GroupService = {
                 total_member: members.length,
                 group_type: 'shared',
                 group_photo_url: group.group_photo_url || '',
-                group_photo_base64: group.group_photo_url ? await urlToBase64(group.group_photo_url) : ''
+                group_photo_base64: group.group_photo_url ? await urlToBase64(group.group_photo_url) : '',
+                sub_groups: subGroupsWithDetails
             };
         });
 
@@ -248,15 +319,18 @@ const GroupService = {
     getGroupDetails: async (userId, groupId) => {
         const group = await GroupModel.findById(groupId);
         if (!group) {
-            const err = new Error('Group not found.');
+            const err = new Error('Group not found');
             err.statusCode = 404;
             throw err;
         }
 
-        const isMember = await GroupModel.findMember(groupId, userId);
+        const user = await UserModel.findById(userId);
+        const normalizedPhone = user ? normalizePhone(user.mobile_number || user.phone_number) : '';
+
+        const isMember = await GroupModel.findMember(groupId, userId, normalizedPhone);
         if (!isMember && group.created_by !== userId) {
             if (group.parent_id) {
-                const isParentMember = await GroupModel.findMember(group.parent_id, userId);
+                const isParentMember = await GroupModel.findMember(group.parent_id, userId, normalizedPhone);
                 if (!isParentMember) {
                     const err = new Error('You are not a member of this group.');
                     err.statusCode = 403;
@@ -283,7 +357,8 @@ const GroupService = {
                 total_amount: sg.total_expense || 0,
                 total_member: sgMembers.length,
                 type: type,
-                main_group_name: group.name
+                main_group_name: group.name,
+                created_at: sg.created_at
             };
         }));
 
@@ -325,6 +400,7 @@ const GroupService = {
         if (updates.name) allowed.name = updates.name;
         if (updates.description !== undefined) allowed.description = updates.description;
         if (updates.total_expense !== undefined) allowed.total_expense = updates.total_expense;
+        if (updates.exclude_from_stats !== undefined) allowed.exclude_from_stats = updates.exclude_from_stats;
 
         // Handle group photo upload
         if (updates.group_photo && updates.group_photo.buffer) {
@@ -339,6 +415,7 @@ const GroupService = {
             id: updated.id,
             name: updated.name,
             total_amount: updated.total_expense || 0,
+            exclude_from_stats: updated.exclude_from_stats || false,
             type: type,
             group_photo_url: updated.group_photo_url || '',
             group_photo_base64: updated.group_photo_url ? await urlToBase64(updated.group_photo_url) : ''
@@ -389,7 +466,9 @@ const GroupService = {
             err.statusCode = 404; throw err;
         }
 
-        const callerMember = await GroupModel.findMember(groupId, userId);
+        const callerUser = await UserModel.findById(userId);
+        const normalizedCallerPhone = callerUser ? normalizePhone(callerUser.mobile_number) : '';
+        const callerMember = await GroupModel.findMember(groupId, userId, normalizedCallerPhone);
         if (!callerMember && group.created_by !== userId) {
             const err = new Error('You are not a member of this group.');
             err.statusCode = 403; throw err;
@@ -408,7 +487,7 @@ const GroupService = {
 
         const creator = await UserModel.findById(userId);
 
-        return await GroupModel.addMember({
+        const member = await GroupModel.addMember({
             group_id: groupId, user_id: linked_user_id, added_by: userId,
             name, phone_number: normalizedPhone, is_registered, expense_amount: expense_amount || 0,
             // Explicitly set the adder as the creditor if an expense is provided
@@ -417,6 +496,24 @@ const GroupService = {
             to_phone_number: expense_amount > 0 ? (creator ? creator.mobile_number : '') : '',
             to_upi_id: expense_amount > 0 ? (creator ? creator.upi_id : '') : ''
         });
+
+        // Ensure parent membership if adding to a subgroup
+        if (group.parent_id) {
+            const isParentMember = await GroupModel.findMember(group.parent_id, linked_user_id, normalizedPhone);
+            if (!isParentMember) {
+                await GroupModel.addMember({
+                    group_id: group.parent_id,
+                    user_id: linked_user_id,
+                    added_by: userId,
+                    name: name,
+                    phone_number: normalizedPhone,
+                    is_registered: is_registered,
+                    expense_amount: 0
+                });
+            }
+        }
+
+        return member;
     },
 
     /**
@@ -463,7 +560,9 @@ const GroupService = {
 
         // Only creator or the member themselves can update their payment status
         if (group.created_by !== userId) {
-            const isSelf = await GroupModel.findMember(groupId, userId);
+            const user = await UserModel.findById(userId);
+            const normalizedPhone = user ? normalizePhone(user.mobile_number) : '';
+            const isSelf = await GroupModel.findMember(groupId, userId, normalizedPhone);
             if (!isSelf || isSelf.id !== memberId) {
                 const err = new Error('You do not have permission to update this member status.');
                 err.statusCode = 403; throw err;

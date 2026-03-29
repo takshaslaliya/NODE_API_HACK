@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard | Split Expense</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <header>
+        <div class="container">
+            <nav>
+                <a href="/" class="logo-container">
+                    <img src="/logo.png" alt="Split Expense Logo">
+                    <span class="logo-text">Split Expense</span>
+                </a>
+                <ul class="nav-links">
+                    <li><a href="/">Home</a></li>
+                    <li><a href="/dashboard">Dashboard</a></li>
+                    <li><a href="/privacy">Privacy</a></li>
+                </ul>
+            </nav>
+        </div>
+    </header>
+
+    <main class="container">
+        <div class="dashboard-header">
+            <div>
+                <h2 style="font-size: 2rem;">Welcome back, Taksh!</h2>
+                <p style="color: var(--text-secondary);">Here's what's happening in your groups.</p>
+            </div>
+            <div class="glass"
+                style="padding: 0.5rem 1.25rem; border-radius: 100px; display: flex; align-items: center; gap: 0.5rem;">
+                <div style="width: 10px; height: 10px; background: var(--secondary-color); border-radius: 50%;"></div>
+                <span style="font-size: 0.875rem; font-weight: 500;">Live Sync Enabled</span>
+            </div>
+        </div>
+
+        <div class="glass balance-card">
+            <div class="balance-grid">
+                <div class="balance-item">
+                    <span>To Receive</span>
+                    <div class="amount positive">₹12,450.00</div>
+                </div>
+                <div class="balance-item">
+                    <span>To Send</span>
+                    <div class="amount negative">₹3,210.00</div>
+                </div>
+            </div>
+            <div
+                style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
+                <span style="color: var(--text-secondary);">Net Balance</span>
+                <span style="font-size: 1.25rem; font-weight: 700; color: var(--secondary-color);">+ ₹9,240.00</span>
+            </div>
+        </div>
+
+        <h3 style="margin: 4rem 0 2rem;">Recent Groups</h3>
+        <div class="grid">
+            <div class="glass card">
+                <div style="display: flex; gap: 1rem; align-items: center; margin-bottom: 1.5rem;">
+                    <div
+                        style="width: 50px; height: 50px; background: #3b82f6; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: 700;">
+                        G</div>
+                    <div>
+                        <h4 style="font-size: 1.1rem;">Goa Trip 2026</h4>
+                        <p style="font-size: 0.8rem; color: var(--text-secondary);">8 Members</p>
+                    </div>
+                </div>
+                <div style="font-size: 0.9rem; color: var(--text-secondary);">You are owed <span
+                        class="positive">₹4,500</span> from 3 people.</div>
+            </div>
+            <div class="glass card">
+                <div style="display: flex; gap: 1rem; align-items: center; margin-bottom: 1.5rem;">
+                    <div
+                        style="width: 50px; height: 50px; background: #ec4899; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: 700;">
+                        H</div>
+                    <div>
+                        <h4 style="font-size: 1.1rem;">Hackathon Mahadev</h4>
+                        <p style="font-size: 0.8rem; color: var(--text-secondary);">4 Members</p>
+                    </div>
+                </div>
+                <div style="font-size: 0.9rem; color: var(--text-secondary);">You owe <span
+                        class="negative">₹1,200</span> to 1 person.</div>
+            </div>
+            <div class="glass card">
+                <div style="display: flex; gap: 1rem; align-items: center; margin-bottom: 1.5rem;">
+                    <div
+                        style="width: 50px; height: 50px; border: 1px dashed var(--border-color); border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: 700;">
+                        +</div>
+                    <div>
+                        <h4 style="font-size: 1.1rem;">New Group</h4>
+                        <p style="font-size: 0.8rem; color: var(--text-secondary);">Start a new split</p>
+                    </div>
+                </div>
+                <button class="btn btn-primary" style="width: 100%; margin-top: 1rem; padding: 0.5rem;">Create
+                    Group</button>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        <div class="container">
+            <p>&copy; 2026 Split Expense. All rights reserved.</p>
+            <div class="footer-links">
+                <a href="/">Home</a>
+                <a href="/dashboard">Dashboard</a>
+                <a href="/privacy">Privacy Policy</a>
+            </div>
+        </div>
+    </footer>
+</body>
+
+</html>

@@ -78,11 +78,23 @@ const AuthService = {
         }
 
         // Clear OTP and mark verified
-        return await UserModel.updateById(user.$id || user.id, {
+        const updatedUser = await UserModel.updateById(user.$id || user.id, {
             email_verified: true,
             otp_code: '',
             otp_expires_at: null
         });
+
+        // Claim orphaned memberships
+        const mobile = updatedUser.mobile_number || updatedUser.phone_number;
+        if (mobile) {
+            const normalizedMobile = normalizePhone(mobile);
+            const count = await require('../models/groupModel').claimMemberships(updatedUser.id || updatedUser.$id, normalizedMobile);
+            if (count > 0) {
+                console.log(`[AuthService] Claimed ${count} memberships for user ${updatedUser.id || updatedUser.$id}`);
+            }
+        }
+
+        return updatedUser;
     },
 
     /**
@@ -133,6 +145,21 @@ const AuthService = {
         }
 
         const token = AuthService._generateToken(user);
+
+        // Proactively claim memberships on login too (in case verify was skipped or happened before bugfix)
+        const mobile = user.mobile_number || user.phone_number;
+        if (mobile) {
+            const normalizedMobile = normalizePhone(mobile);
+            try {
+                const count = await require('../models/groupModel').claimMemberships(user.id || user.$id, normalizedMobile);
+                if (count > 0) {
+                    console.log(`[AuthService] Claimed ${count} memberships for user ${user.id || user.$id} on login`);
+                }
+            } catch (err) {
+                console.error('[AuthService] Membership claim failed on login:', err.message);
+            }
+        }
+
         return {
             token,
             type: user.role,
@@ -189,6 +216,22 @@ const AuthService = {
             otp_code: '',
             otp_expires_at: null
         });
+
+        const token = AuthService._generateToken(user);
+
+        // Proactively claim memberships on login too
+        const mobile = user.mobile_number || user.phone_number;
+        if (mobile) {
+            const normalizedMobile = normalizePhone(mobile);
+            try {
+                const count = await require('../models/groupModel').claimMemberships(user.id || user.$id, normalizedMobile);
+                if (count > 0) {
+                    console.log(`[AuthService] Claimed ${count} memberships for user ${user.id || user.$id} on OTP login`);
+                }
+            } catch (err) {
+                console.error('[AuthService] Membership claim failed on OTP login:', err.message);
+            }
+        }
 
         return {
             token,
@@ -249,7 +292,7 @@ const AuthService = {
     _generateToken: (user) => {
         return jwt.sign(
             { id: user.id || user.$id, email: user.email, username: user.username, role: user.role },
-            process.env.JWT_SECRET,
+            process.env.JWT_SECRET || 'split_expense_jwt_secret_key_2024',
             { expiresIn: JWT_EXPIRY }
         );
     },

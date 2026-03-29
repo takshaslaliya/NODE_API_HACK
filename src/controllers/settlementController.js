@@ -1,14 +1,13 @@
 const GroupModel = require('../models/groupModel');
 const UserModel = require('../models/userModel');
 const { normalizePhone } = require('../utils/phoneUtils');
+const { databases, DATABASE_ID, GROUPS_COLLECTION_ID, GROUP_MEMBERS_COLLECTION_ID, Query } = require('../config/appwrite');
 
 const getPersonalSettlement = async (req, res) => {
     try {
         const userId = req.user.id;
         const user = await UserModel.findById(userId);
         const normalizedPhone = user ? normalizePhone(user.mobile_number) : '';
-
-        const { databases, DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, Query } = require('../config/appwrite');
 
         const payerQueries = [Query.equal('user_id', userId)];
         if (normalizedPhone) payerQueries.push(Query.equal('phone_number', normalizedPhone));
@@ -87,7 +86,6 @@ const getPersonalSettlement = async (req, res) => {
         const uniqueGroupIds = [...new Set(uniqueDocs.map(doc => doc.group_id).filter(id => id))];
         const groupDocs = await Promise.all(uniqueGroupIds.map(async (id) => {
             try {
-                const { databases, DATABASE_ID, GROUPS_COLLECTION_ID } = require('../config/appwrite');
                 const g = await databases.getDocument(DATABASE_ID, GROUPS_COLLECTION_ID, id);
                 return { id, name: g.name };
             } catch (e) {
@@ -207,8 +205,6 @@ const settleAllWithPerson = async (req, res) => {
         const user = await UserModel.findById(userId);
         const normalizedPhone = user ? normalizePhone(user.mobile_number) : '';
         const targetPhone = normalizePhone(id);
-
-        const { databases, DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, Query } = require('../config/appwrite');
 
         const meOwesQuery = [
             Query.or([

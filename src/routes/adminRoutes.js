@@ -11,6 +11,7 @@ const {
     updateUser,
     deleteUser,
     resetUserPassword,
+    getStats
 } = require('../controllers/adminController');
 const { adminSendNotification, adminGetNotifications, adminGetUserNotifications } = require('../controllers/notificationController');
 
@@ -23,6 +24,9 @@ router.get('/users', getAllUsers);
 
 // GET /api/admin/whatsapp-sessions
 router.get('/whatsapp-sessions', getActiveWhatsAppSessions);
+
+// GET /api/admin/stats
+router.get('/stats', getStats);
 
 // GET /api/admin/users/:id
 router.get('/users/:id', getUserById);

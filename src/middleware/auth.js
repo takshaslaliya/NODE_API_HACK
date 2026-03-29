@@ -14,7 +14,8 @@ const authMiddleware = (req, res, next) => {
     const token = authHeader.split(' ')[1];
 
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const secret = process.env.JWT_SECRET || 'split_expense_jwt_secret_key_2024';
+        const decoded = jwt.verify(token, secret);
         req.user = decoded;
         next();
     } catch (error) {

@@ -18,7 +18,7 @@ export SSHPASS="Splitedas@369"
 
 echo "📂 Syncing files to server via Rsync..."
 # Use rsync to only copy changed files, ignoring local node_modules, git, and sessions
-sshpass -e rsync -avz --exclude 'node_modules' --exclude '.git' --exclude 'wa_sessions' --exclude 'logs' --exclude 'deploy.sh' \
+sshpass -e rsync -avz --exclude 'node_modules' --exclude '.git' --exclude 'wa_sessions' --exclude 'logs' --exclude 'deploy.sh' --exclude 'database' \
   -e "ssh -o StrictHostKeyChecking=no -p $SERVER_PORT" ./ \
   $SERVER_USER@$SERVER_IP:$REMOTE_DIR/
 

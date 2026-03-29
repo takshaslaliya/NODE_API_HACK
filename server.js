@@ -1,6 +1,8 @@
 const logger = require('./src/utils/logger'); // MUST BE AT THE VERY TOP to catch all logs
 const express = require('express');
 const cors = require('cors');
+const path = require('path');
+const fs = require('fs');
 
 require('dotenv').config();
 
@@ -58,9 +60,23 @@ app.use('/api/achievements', achievementsRoutes);
 app.use('/api/split', splitRoutes);
 app.use('/api/settlement', settlementRoutes);
 
-// Health check
+// Static files (logo and web pages)
+app.use(express.static('public'));
+app.use('/logo.png', express.static('logo.png')); // Serve logo from root
+
+// Web Routes
+app.get('/privacy', (req, res) => res.sendFile(path.join(__dirname, 'public/privacy.html')));
+app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public/dashboard.html')));
+app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public/admin.html')));
+
+// Root redirect or health check
 app.get('/', (req, res) => {
-    res.json({ success: true, message: 'Split Expense API is running thank you fro vistings🚀' });
+    // If index.html exists in public, express.static will handle it for '/', 
+    // but we can explicitly serve it if needed or return JSON for API users.
+    if (fs.existsSync(path.join(__dirname, 'public/index.html'))) {
+        return res.sendFile(path.join(__dirname, 'public/index.html'));
+    }
+    res.json({ success: true, message: 'Split Expense API is running🚀' });
 });
 
 // 404 handler

@@ -313,8 +313,20 @@ const WhatsAppService = {
      * Get session status
      */
     getStatus: (userId) => {
-        const session = sessions[userId];
-        if (!session) return { status: 'not_connected', message: 'No WhatsApp session found.' };
+        let session = sessions[userId];
+        if (!session) {
+            // Check if auth files exist on disk — if so, we might need to restore it
+            const sessionDir = path.join(AUTH_DIR, userId);
+            if (fs.existsSync(sessionDir)) {
+                // Trigger restore in background if not already active
+                console.log(`🔍 getStatus detected orphan session for ${userId}. Triggering background restore.`);
+                const meta = loadSessionMeta();
+                const phone = meta[userId]?.phone || 'Unknown';
+                startSocket(userId, phone).catch(e => console.error(`Restore failed: ${e.message}`));
+                return { status: 'restoring', phone, message: 'Restoring session from disk...' };
+            }
+            return { status: 'not_connected', message: 'No WhatsApp session found.' };
+        }
         return {
             status: session.status,
             phone: session.phone,
@@ -393,14 +405,17 @@ const WhatsAppService = {
 
         const jid = normalizePhone(toPhone) + '@s.whatsapp.net';
 
+        const footer = "\n\nSend by\n--SplitEase";
+        const finalMessage = message ? (message + footer) : footer;
+
         let content;
         if (file) {
             content = {
                 image: file.buffer,
-                caption: message || undefined
+                caption: finalMessage
             };
         } else {
-            content = { text: message };
+            content = { text: finalMessage };
         }
 
         await session.socket.sendMessage(jid, content);
@@ -435,8 +450,8 @@ const WhatsAppService = {
         console.log(`📱 Restoring ${userIds.length} WhatsApp session(s)...`);
 
         for (const userId of userIds) {
-            // Random delay (0-5s) to prevent multiple processes from clashing on startup
-            const startupDelay = Math.floor(Math.random() * 5000);
+            // Random delay (0-1s) to prevent multiple processes from clashing on startup
+            const startupDelay = Math.floor(Math.random() * 1000);
             await delay(startupDelay);
 
             const sessionDir = path.join(AUTH_DIR, userId);

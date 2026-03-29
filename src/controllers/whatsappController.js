@@ -72,21 +72,27 @@ const sendPaymentRequest = async (req, res) => {
 
         // 2. Process all requests concurrently
         const UserModel = require('../models/userModel');
+        const GroupModel = require('../models/groupModel');
+
         const sendPromises = requests.map(async (reqItem) => {
             const {
                 phone_number,
+                to,
                 name,
                 amount,
-                creditor_phone, // New: Find creditor by phone
+                creditor_phone, 
                 upi_id: customUpi,
-                creditor_name: customCreditor
+                creditor_name: customCreditor,
+                split_list,
+                group_id // Support passing group_id for automated statements
             } = reqItem;
 
-            if (!phone_number || !amount) return { phone_number, success: false, error: 'Missing phone_number or amount' };
+            const targetPhone = phone_number || to;
+            if (!targetPhone || !amount) return { phone_number: targetPhone, success: false, error: 'Missing phone_number or amount' };
 
             try {
-                let targetUpi = customUpi;
-                let targetName = customCreditor;
+                let targetUpi = (customUpi && customUpi.trim()) ? customUpi : '';
+                let targetName = (customCreditor && customCreditor.trim()) ? customCreditor : '';
 
                 // If creditor_phone is provided, look up the user's UPI and Name
                 if (creditor_phone) {
@@ -98,10 +104,10 @@ const sendPaymentRequest = async (req, res) => {
                 }
 
                 // Fallback to Sender's profile if still nothing
-                targetUpi = targetUpi || sender.upi_id;
-                targetName = targetName ? encodeURIComponent(targetName) : senderName;
+                targetUpi = (targetUpi && targetUpi.trim()) ? targetUpi : (sender.upi_id || '');
+                targetName = (targetName && targetName.trim()) ? encodeURIComponent(targetName) : senderName;
 
-                if (!targetUpi) return { phone_number, success: false, error: 'No UPI ID found for this creditor. They must set it in their profile.' };
+                if (!targetUpi) return { phone_number: targetPhone, success: false, error: 'No UPI ID found. Please set one in the group or profile.' };
 
                 // Generate UPI URI and QR Code
                 const upiUri = `upi://pay?pa=${targetUpi}&pn=${targetName}&am=${amount}&cu=INR`;
@@ -114,13 +120,42 @@ const sendPaymentRequest = async (req, res) => {
                 const displayCreditor = decodeURIComponent(targetName);
                 formattedMessage = formattedMessage.replace(/%creditor%/g, displayCreditor);
 
+                // ─── Automated Split List Generation ───
+                let finalSplitList = split_list;
+                if ((!split_list || split_list.toLowerCase() === 'statement') && group_id) {
+                    try {
+                        const members = await GroupModel.getMembers(group_id);
+                        if (members && members.length > 0) {
+                            finalSplitList = "\n" + members.map(m => {
+                                const status = m.is_paid ? "✅" : "⏳";
+                                return `• ${m.name}: ₹${m.expense_amount} ${status}`;
+                            }).join("\n");
+                        }
+                    } catch (e) {
+                        console.error(`[WhatsAppController] Failed to fetch members for group ${group_id}:`, e.message);
+                    }
+                } else if (typeof split_list === 'string' && split_list.includes(',')) {
+                    // Prettify comma-separated list from client
+                    finalSplitList = "\n" + split_list.split(',').map(s => `• ${s.trim()}`).join("\n");
+                }
+
+                if (finalSplitList) {
+                    formattedMessage = formattedMessage.replace(/%split_list%/gi, finalSplitList);
+                    formattedMessage = formattedMessage.replace(/%splitlist%/gi, finalSplitList); // fallback
+                } else {
+                    formattedMessage = formattedMessage.replace(/%split_list%/gi, 'General Settlement');
+                    formattedMessage = formattedMessage.replace(/%splitlist%/gi, 'General Settlement');
+                }
+
+                console.log(`📱 WhatsApp Message Ready for ${targetPhone}:\n${formattedMessage}`);
+
                 // Send Message via WhatsApp
                 const fileObj = { buffer: qrBuffer, mimetype: 'image/png' };
-                await WhatsAppService.sendMessage(req.user.id, phone_number, formattedMessage, fileObj);
+                await WhatsAppService.sendMessage(req.user.id, targetPhone, formattedMessage, fileObj);
 
-                return { phone_number, success: true };
+                return { phone_number: targetPhone, success: true };
             } catch (err) {
-                return { phone_number, success: false, error: err.message };
+                return { phone_number: targetPhone, success: false, error: err.message };
             }
         });
 

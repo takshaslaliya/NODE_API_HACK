@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const authMiddleware = require('../middleware/auth');
-const { getProfile, getDashboard, updateProfile, changePassword, checkStatus, getMemberName } = require('../controllers/userController');
+const { getProfile, getDashboard, updateProfile, changePassword, checkStatus, getMemberName, getMonthlyStats, getMonthlyDetails, addPersonalExpense, getPersonalExpenses, updatePersonalExpense, deletePersonalExpense } = require('../controllers/userController');
 const { userGetNotifications, userMarkAsRead } = require('../controllers/notificationController');
 
 // POST /api/user/check-status
@@ -20,6 +20,12 @@ router.get('/profile', getProfile);
 // GET /api/user/dashboard
 router.get('/dashboard', getDashboard);
 
+// GET /api/user/monthly-stats
+router.get('/monthly-stats', getMonthlyStats);
+
+// GET /api/user/monthly-stats/:month
+router.get('/monthly-stats/:month', getMonthlyDetails);
+
 // PUT /api/user/profile
 router.put('/profile', upload.single('photo'), updateProfile);
 
@@ -28,6 +34,18 @@ router.put('/change-password', changePassword);
 
 // POST /api/user/member-name
 router.post('/member-name', getMemberName);
+
+// POST /api/user/personal-expense
+router.post('/personal-expense', addPersonalExpense);
+
+// GET /api/user/personal-expenses — Get all my personal expenses
+router.get('/personal-expenses', getPersonalExpenses);
+
+// PUT /api/user/personal-expense/:id — Update a personal expense
+router.put('/personal-expense/:id', updatePersonalExpense);
+
+// DELETE /api/user/personal-expense/:id — Delete a personal expense
+router.delete('/personal-expense/:id', deletePersonalExpense);
 
 // ─── NOTIFICATIONS ──────────────────────────────────────
 // GET /api/user/notifications — Get my notifications

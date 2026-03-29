@@ -149,6 +149,34 @@ const AdminService = {
         const hashedPassword = await bcrypt.hash(newPassword, salt);
         await UserModel.updateById(userId, { password: hashedPassword });
     },
+
+    /**
+     * Get high-level application statistics
+     */
+    getAppStats: async () => {
+        const users = await UserModel.findAll();
+        const groups = await GroupModel.findAll();
+        const activeSessions = WhatsAppService.getActiveSessions();
+
+        // Self-healing: Claim orphaned memberships for all users when admin checks stats
+        const { normalizePhone } = require('../utils/phoneUtils');
+        for (const user of users) {
+            const mobile = user.mobile_number || user.phone_number;
+            if (mobile) {
+                const normalized = normalizePhone(mobile);
+                await GroupModel.claimMemberships(user.id || user.$id, normalized).catch(e => {
+                    console.error(`[AdminService] Cleanup failed for ${user.id}:`, e.message);
+                });
+            }
+        }
+
+        return {
+            total_users: users.length,
+            total_groups: groups.length,
+            active_whatsapp_sessions: activeSessions.length,
+            timestamp: new Date().toISOString()
+        };
+    },
 };
 
 module.exports = AdminService;

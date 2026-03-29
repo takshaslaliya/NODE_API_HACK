@@ -1,5 +1,4 @@
-// In-memory OTP store: email -> { otp, expiresAt }
-const otpStore = new Map();
+const { LocalDb, Query, ID } = require('../config/appwrite');
 
 const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -13,30 +12,46 @@ const generateOtp = () => {
 /**
  * Store OTP for an email with expiry
  */
-const storeOtp = (email, otp) => {
-    otpStore.set(email.toLowerCase(), {
+const storeOtp = async (email, otp) => {
+    const existing = await LocalDb.listDocuments('db', 'OTPs', [
+        Query.equal('email', email.toLowerCase())
+    ]);
+
+    const data = {
+        email: email.toLowerCase(),
         otp,
-        expiresAt: Date.now() + OTP_EXPIRY_MS,
-    });
+        expires_at: new Date(Date.now() + OTP_EXPIRY_MS).toISOString(),
+    };
+
+    if (existing.documents.length > 0) {
+        await LocalDb.updateDocument('db', 'OTPs', existing.documents[0].$id, data);
+    } else {
+        await LocalDb.createDocument('db', 'OTPs', ID.unique(), data);
+    }
 };
 
 /**
  * Verify OTP for an email
  * @returns {boolean} true if valid, false otherwise
  */
-const verifyOtp = (email, otp) => {
-    const entry = otpStore.get(email.toLowerCase());
-    if (!entry) return false;
+const verifyOtp = async (email, otp) => {
+    const result = await LocalDb.listDocuments('db', 'OTPs', [
+        Query.equal('email', email.toLowerCase())
+    ]);
 
-    if (Date.now() > entry.expiresAt) {
-        otpStore.delete(email.toLowerCase());
+    if (result.documents.length === 0) return false;
+
+    const entry = result.documents[0];
+
+    if (new Date() > new Date(entry.expires_at)) {
+        await LocalDb.deleteDocument('db', 'OTPs', entry.$id);
         return false;
     }
 
     if (entry.otp !== otp) return false;
 
     // OTP used — remove it
-    otpStore.delete(email.toLowerCase());
+    await LocalDb.deleteDocument('db', 'OTPs', entry.$id);
     return true;
 };
 
