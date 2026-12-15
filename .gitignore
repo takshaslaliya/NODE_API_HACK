@@ -1,3 +1,15 @@
 node_modules/
 .env
 wa_sessions/
+wa_media/
+
+/database/
+/database_backup/
+/remote_*.json
+/logs/
+.env.*
+!.env.example
+*.sql.gz
+*.apk
+*.tar.gz
+*.zip

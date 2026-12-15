@@ -112,6 +112,20 @@ const updateMemberStatus = async (req, res) => {
     }
 };
 
+const recordPartialPayment = async (req, res) => {
+    try {
+        const { amount } = req.body;
+        if (amount === undefined) return res.status(400).json({ success: false, message: 'amount is required.' });
+        const member = await GroupService.recordPartialPayment(req.user.id, req.params.id, req.params.memberId, amount);
+        const msg = member.is_paid
+            ? 'Payment recorded. Member is now fully paid.'
+            : `Payment recorded. ₹${member.paid_amount} paid, ₹${member.remaining_amount} remaining.`;
+        return res.status(200).json({ success: true, message: msg, data: member });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
 const removeMember = async (req, res) => {
     try {
         await GroupService.removeMember(req.user.id, req.params.id, req.params.memberId);
@@ -121,4 +135,6 @@ const removeMember = async (req, res) => {
     }
 };
 
-module.exports = { createGroup, createSubGroup, getMyGroups, getSharedGroups, getGroupDetails, updateGroup, deleteGroup, addMember, editMemberExpense, updateMemberStatus, removeMember };
+module.exports = { createGroup, createSubGroup, getMyGroups, getSharedGroups, getGroupDetails, updateGroup, deleteGroup, addMember, editMemberExpense, updateMemberStatus, removeMember,
+    recordPartialPayment,
+};

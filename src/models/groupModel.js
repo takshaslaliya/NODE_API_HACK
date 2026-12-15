@@ -1,210 +1,253 @@
-const { databases, DATABASE_ID, GROUPS_COLLECTION_ID, GROUP_MEMBERS_COLLECTION_ID, Query, ID } = require('../config/appwrite');
+const { query, getPool } = require('../config/db');
 const { getSearchVariations } = require('../utils/phoneUtils');
+const crypto = require('crypto');
+
+function generateId() {
+    return crypto.randomBytes(8).toString('hex');
+}
 
 const GroupModel = {
-    // ─── GROUPS ────────────────────────────────────────────
+    // ─── Formatters ──────────────────────────────────────────
+
+    _formatGroup: (row) => {
+        if (!row) return null;
+        return {
+            id: row.id,
+            $id: row.id,
+            name: row.name,
+            created_by: row.created_by,
+            description: row.description || '',
+            parent_id: row.parent_id || null,
+            total_expense: parseFloat(row.total_expense) || 0,
+            exclude_from_stats: Boolean(row.exclude_from_stats),
+            group_photo_url: row.group_photo_url || '',
+            group_photo_delete_url: row.group_photo_delete_url || '',
+            created_at: row.created_at,
+            $createdAt: row.created_at,
+            updated_at: row.updated_at,
+            $updatedAt: row.updated_at
+        };
+    },
+
+    _formatMember: (row) => {
+        if (!row) return null;
+        return {
+            id: row.id,
+            $id: row.id,
+            group_id: row.group_id,
+            user_id: row.user_id || null,
+            added_by: row.added_by,
+            name: row.name,
+            phone_number: row.phone_number,
+            is_registered: Boolean(row.is_registered),
+            expense_amount: parseFloat(row.expense_amount) || 0,
+            is_paid: Boolean(row.is_paid),
+            paid_amount: parseFloat(row.paid_amount) || 0,
+            // What is still owed: 0 once fully paid, otherwise amount minus partial payments.
+            remaining_amount: row.is_paid ? 0 : Math.max(0, Math.round(((parseFloat(row.expense_amount) || 0) - (parseFloat(row.paid_amount) || 0)) * 100) / 100),
+            upi_id: row.upi_id || '',
+            to_user_id: row.to_user_id || '',
+            to_name: row.to_name || '',
+            to_phone_number: row.to_phone_number || '',
+            to_upi_id: row.to_upi_id || '',
+            joined_at: row.created_at,
+            created_at: row.created_at,
+            $createdAt: row.created_at,
+            updated_at: row.updated_at,
+            $updatedAt: row.updated_at
+        };
+    },
+
+    // ─── GROUPS ──────────────────────────────────────────────
 
     create: async (data) => {
-        const doc = await databases.createDocument(DATABASE_ID, GROUPS_COLLECTION_ID, ID.unique(), {
-            name: data.name,
-            created_by: data.created_by,
-            description: data.description || '',
-            parent_id: data.parent_id || '',
-            total_expense: data.total_expense || 0,
-            exclude_from_stats: data.exclude_from_stats || false
-        });
-        return {
-            id: doc.$id, name: doc.name, created_by: doc.created_by,
-            description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0,
-            exclude_from_stats: doc.exclude_from_stats || false,
-            group_photo_url: doc.group_photo_url || '',
-            group_photo_delete_url: doc.group_photo_delete_url || '',
-            created_at: doc.$createdAt,
-        };
+        const id = data.id || generateId();
+        const totalExpense = parseFloat(data.total_expense) || 0;
+        const excludeFromStats = data.exclude_from_stats === true ? 1 : 0;
+
+        await query(
+            `INSERT INTO \`groups\` (id, name, created_by, description, parent_id, total_expense, group_photo_url, group_photo_delete_url, exclude_from_stats)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                id,
+                data.name,
+                data.created_by,
+                data.description || '',
+                data.parent_id || null,
+                totalExpense,
+                data.group_photo_url || '',
+                data.group_photo_delete_url || '',
+                excludeFromStats
+            ]
+        );
+
+        return await GroupModel.findById(id);
+    },
+
+    findByIds: async (ids) => {
+        if (!ids.length) return [];
+        const rows = await query('SELECT * FROM `groups` WHERE id IN (' + ids.map(() => '?').join(',') + ')', ids);
+        const byId = new Map(rows.map(row => [row.id, GroupModel._formatGroup(row)]));
+        return ids.map(id => byId.get(id)).filter(Boolean);
+    },
+
+    membersByGroup: async (groups) => {
+        const result = new Map(groups.map(group => [group.id, []]));
+        if (!groups.length) return result;
+        const rows = await query('SELECT * FROM group_members WHERE group_id IN (' +
+            groups.map(() => '?').join(',') + ') ORDER BY created_at ASC', [...result.keys()]);
+        for (const row of rows) result.get(row.group_id).push(GroupModel._formatMember(row));
+        return result;
     },
 
     findById: async (id) => {
-        try {
-            const doc = await databases.getDocument(DATABASE_ID, GROUPS_COLLECTION_ID, id);
-            return {
-                id: doc.$id, name: doc.name, created_by: doc.created_by,
-                description: doc.description, parent_id: doc.parent_id || null,
-                total_expense: doc.total_expense || 0,
-                exclude_from_stats: doc.exclude_from_stats || false,
-                group_photo_url: doc.group_photo_url || '',
-                group_photo_delete_url: doc.group_photo_delete_url || '',
-                created_at: doc.$createdAt,
-            };
-        } catch (e) {
-            if (e.code === 404) return null;
-            throw e;
-        }
+        const rows = await query('SELECT * FROM `groups` WHERE id = ? LIMIT 1', [id]);
+        return rows.length > 0 ? GroupModel._formatGroup(rows[0]) : null;
     },
 
     findByCreator: async (userId) => {
-        const result = await databases.listDocuments(DATABASE_ID, GROUPS_COLLECTION_ID, [
-            Query.equal('created_by', userId),
-            Query.orderDesc('$createdAt'),
-            Query.limit(5000),
-        ]);
-        return result.documents.map(doc => ({
-            id: doc.$id, name: doc.name, created_by: doc.created_by,
-            description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0,
-            exclude_from_stats: doc.exclude_from_stats || false,
-            group_photo_url: doc.group_photo_url || '',
-            group_photo_delete_url: doc.group_photo_delete_url || '',
-            created_at: doc.$createdAt,
-        }));
+        const rows = await query(
+            'SELECT * FROM `groups` WHERE created_by = ? ORDER BY created_at DESC',
+            [userId]
+        );
+        return rows.map(GroupModel._formatGroup);
     },
 
     getSubGroups: async (parentId) => {
-        const result = await databases.listDocuments(DATABASE_ID, GROUPS_COLLECTION_ID, [
-            Query.equal('parent_id', parentId),
-            Query.orderDesc('$createdAt'),
-            Query.limit(5000),
-        ]);
-        return result.documents.map(doc => ({
-            id: doc.$id, name: doc.name, created_by: doc.created_by,
-            description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0,
-            exclude_from_stats: doc.exclude_from_stats || false,
-            group_photo_url: doc.group_photo_url || '',
-            group_photo_delete_url: doc.group_photo_delete_url || '',
-            created_at: doc.$createdAt,
-        }));
+        const rows = await query(
+            'SELECT * FROM `groups` WHERE parent_id = ? ORDER BY created_at DESC',
+            [parentId]
+        );
+        return rows.map(GroupModel._formatGroup);
     },
 
     update: async (id, updates) => {
-        const doc = await databases.updateDocument(DATABASE_ID, GROUPS_COLLECTION_ID, id, updates);
-        return {
-            id: doc.$id, name: doc.name, created_by: doc.created_by,
-            description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0,
-            exclude_from_stats: doc.exclude_from_stats || false,
-            group_photo_url: doc.group_photo_url || '',
-            group_photo_delete_url: doc.group_photo_delete_url || '',
-            created_at: doc.$createdAt,
-        };
+        const keys = Object.keys(updates);
+        if (keys.length === 0) return await GroupModel.findById(id);
+
+        const setClauses = [];
+        const values = [];
+
+        for (const [key, val] of Object.entries(updates)) {
+            let col = key;
+            let finalVal = val;
+
+            if (key === 'exclude_from_stats') {
+                finalVal = val === true ? 1 : 0;
+            } else if (key === 'total_expense') {
+                finalVal = parseFloat(val) || 0;
+            }
+
+            setClauses.push(`\`${col}\` = ?`);
+            values.push(finalVal);
+        }
+
+        values.push(id);
+
+        await query(
+            `UPDATE \`groups\` SET ${setClauses.join(', ')} WHERE id = ?`,
+            values
+        );
+
+        return await GroupModel.findById(id);
     },
 
     deleteById: async (id) => {
-        // 1. Find all member records for this group
-        const membersResult = await databases.listDocuments(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, [
-            Query.equal('group_id', id),
-            Query.limit(500)
-        ]);
-        
-        // 2. Delete all member records
-        if (membersResult.documents.length > 0) {
-            await Promise.all(membersResult.documents.map(doc => 
-                databases.deleteDocument(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, doc.$id || doc.id)
-            ));
-        }
-
-        // 3. Delete the group itself
-        await databases.deleteDocument(DATABASE_ID, GROUPS_COLLECTION_ID, id);
+        // Delete all members in group first, then delete group
+        await query('DELETE FROM group_members WHERE group_id = ?', [id]);
+        await query('DELETE FROM `groups` WHERE id = ?', [id]);
+        return true;
     },
 
-    /**
-     * Get all groups (admin only)
-     */
     findAll: async () => {
-        const result = await databases.listDocuments(DATABASE_ID, GROUPS_COLLECTION_ID, [
-            Query.orderDesc('$createdAt'),
-            Query.limit(5000),
-        ]);
-        return result.documents.map(doc => ({
-            id: doc.$id, name: doc.name, created_by: doc.created_by,
-            description: doc.description, parent_id: doc.parent_id || null,
-            total_expense: doc.total_expense || 0,
-            exclude_from_stats: doc.exclude_from_stats || false,
-            group_photo_url: doc.group_photo_url || '',
-            group_photo_delete_url: doc.group_photo_delete_url || '',
-            created_at: doc.$createdAt,
-        }));
+        const rows = await query('SELECT * FROM `groups` ORDER BY created_at DESC');
+        return rows.map(GroupModel._formatGroup);
     },
 
-    // ─── GROUP MEMBERS ─────────────────────────────────────
+    // ─── GROUP MEMBERS ───────────────────────────────────────
 
     addMember: async ({ group_id, user_id, added_by, name, phone_number, is_registered, expense_amount, is_paid, upi_id, to_user_id, to_name, to_phone_number, to_upi_id }) => {
-        const doc = await databases.createDocument(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, ID.unique(), {
-            group_id,
-            user_id: user_id || '',
-            added_by,
-            name,
-            phone_number,
-            is_registered: is_registered || false,
-            expense_amount: expense_amount || 0,
-            is_paid: is_paid || false,
-            upi_id: upi_id || '',
-            to_user_id: to_user_id || '',
-            to_name: to_name || '',
-            to_phone_number: to_phone_number || '',
-            to_upi_id: to_upi_id || '',
-        });
-        return {
-            id: doc.$id, group_id: doc.group_id, user_id: doc.user_id || null,
-            added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
-            is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
-            is_paid: doc.is_paid || false,
-            upi_id: doc.upi_id || '',
-            to_user_id: doc.to_user_id || '',
-            to_name: doc.to_name || '',
-            to_phone_number: doc.to_phone_number || '',
-            to_upi_id: doc.to_upi_id || '',
-            joined_at: doc.$createdAt,
-        };
+        const id = generateId();
+        const isReg = is_registered === true ? 1 : 0;
+        const isP = is_paid === true ? 1 : 0;
+        const expAmt = parseFloat(expense_amount) || 0;
+
+        await query(
+            `INSERT INTO group_members (id, group_id, user_id, added_by, name, phone_number, is_registered, expense_amount, is_paid, upi_id, to_user_id, to_name, to_phone_number, to_upi_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                id,
+                group_id,
+                user_id || null,
+                added_by || '',
+                name || '',
+                phone_number || '',
+                isReg,
+                expAmt,
+                isP,
+                upi_id || '',
+                to_user_id || '',
+                to_name || '',
+                to_phone_number || '',
+                to_upi_id || ''
+            ]
+        );
+
+        return await GroupModel.findMemberById(id);
     },
 
     findMember: async (group_id, user_id, phone_number = '') => {
-        const queries = [Query.equal('group_id', group_id)];
-        
-        const memberQueries = [Query.equal('user_id', user_id)];
-        if (phone_number) {
-            memberQueries.push(Query.equal('phone_number', phone_number));
+        let sql = 'SELECT * FROM group_members WHERE group_id = ? AND (';
+        const params = [group_id];
+
+        const conditions = [];
+        if (user_id) {
+            conditions.push('user_id = ?');
+            params.push(user_id);
         }
 
-        queries.push(memberQueries.length > 1 ? Query.or(memberQueries) : memberQueries[0]);
+        if (phone_number) {
+            const variations = getSearchVariations(phone_number);
+            const placeholders = variations.map(() => '?').join(', ');
+            conditions.push(`phone_number IN (${placeholders})`);
+            params.push(...variations);
+        }
 
-        const result = await databases.listDocuments(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, [
-            ...queries,
-            Query.limit(1),
-        ]);
-        return result.documents.length > 0 ? result.documents[0] : null;
+        if (conditions.length === 0) return null;
+
+        sql += conditions.join(' OR ') + ') LIMIT 1';
+
+        const rows = await query(sql, params);
+        return rows.length > 0 ? GroupModel._formatMember(rows[0]) : null;
     },
 
     claimMemberships: async (user_id, phone_number) => {
         if (!user_id || !phone_number) return 0;
 
-        // 1. Find all memberships with this phone number but NO user_id
-        const result = await databases.listDocuments(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, [
-            Query.equal('phone_number', phone_number),
-            Query.equal('user_id', ''),
-            Query.limit(100) 
-        ]);
+        const variations = getSearchVariations(phone_number);
+        const placeholders = variations.map(() => '?').join(', ');
 
-        if (result.documents.length === 0) return 0;
+        const unclaimedRows = await query(
+            `SELECT * FROM group_members WHERE phone_number IN (${placeholders}) AND (user_id IS NULL OR user_id = '')`,
+            variations
+        );
 
-        // 2. Claim these documents and handle parent associations
+        if (unclaimedRows.length === 0) return 0;
+
         let claimCount = 0;
-        for (const doc of result.documents) {
+        for (const doc of unclaimedRows) {
             try {
-                // Claim the membership
-                await databases.updateDocument(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, doc.$id, {
-                    user_id: user_id,
-                    is_registered: true
-                });
+                await query(
+                    'UPDATE group_members SET user_id = ?, is_registered = 1 WHERE id = ?',
+                    [user_id, doc.id]
+                );
                 claimCount++;
 
-                // ─── Parent Group Inheritance ───
-                // If this was a subgroup, ensure the user is also in the parent group
+                // Parent group inheritance
                 const group = await GroupModel.findById(doc.group_id);
                 if (group && group.parent_id) {
                     const isParentMember = await GroupModel.findMember(group.parent_id, user_id, phone_number);
                     if (!isParentMember) {
-                        console.log(`🔗 Auto-adding user ${user_id} to parent group ${group.parent_id} via subgroup claim.`);
                         await GroupModel.addMember({
                             group_id: group.parent_id,
                             user_id: user_id,
@@ -215,7 +258,7 @@ const GroupModel = {
                     }
                 }
             } catch (err) {
-                console.error(`[GroupModel] Failed to claim doc ${doc.$id}:`, err.message);
+                console.error(`[GroupModel] Failed to claim member ${doc.id}:`, err.message);
             }
         }
 
@@ -223,127 +266,106 @@ const GroupModel = {
     },
 
     findMemberByPhone: async (group_id, phone_number) => {
-        const result = await databases.listDocuments(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, [
-            Query.equal('group_id', group_id),
-            Query.equal('phone_number', phone_number),
-            Query.limit(1),
-        ]);
-        return result.documents.length > 0 ? result.documents[0] : null;
+        const variations = getSearchVariations(phone_number);
+        const placeholders = variations.map(() => '?').join(', ');
+
+        const rows = await query(
+            `SELECT * FROM group_members WHERE group_id = ? AND phone_number IN (${placeholders}) LIMIT 1`,
+            [group_id, ...variations]
+        );
+        return rows.length > 0 ? GroupModel._formatMember(rows[0]) : null;
     },
 
     findMemberById: async (memberId) => {
-        try {
-            const doc = await databases.getDocument(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, memberId);
-            return {
-                id: doc.$id, group_id: doc.group_id, user_id: doc.user_id || null,
-                added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
-                is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
-                is_paid: doc.is_paid || false,
-                upi_id: doc.upi_id || '',
-                to_user_id: doc.to_user_id || '',
-                to_name: doc.to_name || '',
-                to_phone_number: doc.to_phone_number || '',
-                to_upi_id: doc.to_upi_id || '',
-                joined_at: doc.$createdAt,
-            };
-        } catch (e) {
-            if (e.code === 404) return null;
-            throw e;
-        }
+        const rows = await query('SELECT * FROM group_members WHERE id = ? LIMIT 1', [memberId]);
+        return rows.length > 0 ? GroupModel._formatMember(rows[0]) : null;
     },
 
     updateMember: async (memberId, updates) => {
-        const doc = await databases.updateDocument(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, memberId, updates);
-        return {
-            id: doc.$id, group_id: doc.group_id, user_id: doc.user_id || null,
-            added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
-            is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
-            is_paid: doc.is_paid || false,
-            upi_id: doc.upi_id || '',
-            to_user_id: doc.to_user_id || '',
-            to_name: doc.to_name || '',
-            to_phone_number: doc.to_phone_number || '',
-            to_upi_id: doc.to_upi_id || '',
-            joined_at: doc.$createdAt,
-        };
+        const keys = Object.keys(updates);
+        if (keys.length === 0) return await GroupModel.findMemberById(memberId);
+
+        const setClauses = [];
+        const values = [];
+
+        for (const [key, val] of Object.entries(updates)) {
+            let col = key;
+            let finalVal = val;
+
+            if (key === 'is_registered' || key === 'is_paid') {
+                finalVal = val === true ? 1 : 0;
+            } else if (key === 'expense_amount' || key === 'paid_amount') {
+                finalVal = parseFloat(val) || 0;
+            }
+
+            setClauses.push(`\`${col}\` = ?`);
+            values.push(finalVal);
+        }
+
+        values.push(memberId);
+
+        await query(
+            `UPDATE group_members SET ${setClauses.join(', ')} WHERE id = ?`,
+            values
+        );
+
+        return await GroupModel.findMemberById(memberId);
     },
 
     getMembers: async (group_id) => {
-        const result = await databases.listDocuments(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, [
-            Query.equal('group_id', group_id),
-            Query.limit(5000),
-        ]);
-        return result.documents.map(doc => ({
-            id: doc.$id, group_id: doc.group_id, user_id: doc.user_id || null,
-            added_by: doc.added_by, name: doc.name, phone_number: doc.phone_number,
-            is_registered: doc.is_registered, expense_amount: doc.expense_amount || 0,
-            is_paid: doc.is_paid || false,
-            upi_id: doc.upi_id || '',
-            to_user_id: doc.to_user_id || '',
-            to_name: doc.to_name || '',
-            to_phone_number: doc.to_phone_number || '',
-            to_upi_id: doc.to_upi_id || '',
-            joined_at: doc.$createdAt,
-        }));
+        const rows = await query(
+            'SELECT * FROM group_members WHERE group_id = ? ORDER BY created_at ASC',
+            [group_id]
+        );
+        return rows.map(GroupModel._formatMember);
     },
 
     removeMember: async (memberDocId) => {
-        await databases.deleteDocument(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, memberDocId);
+        await query('DELETE FROM group_members WHERE id = ?', [memberDocId]);
+        return true;
     },
 
     getGroupsByUser: async (userId, phoneNumber = '') => {
-        const queries = [Query.equal('user_id', userId)];
+        const conditions = ['user_id = ?'];
+        const params = [userId];
+
         if (phoneNumber) {
             const variations = getSearchVariations(phoneNumber);
-            variations.forEach(v => queries.push(Query.equal('phone_number', v)));
+            const placeholders = variations.map(() => '?').join(', ');
+            conditions.push(`phone_number IN (${placeholders})`);
+            params.push(...variations);
         }
 
-        const result = await databases.listDocuments(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, [
-            queries.length > 1 ? Query.or(queries) : queries[0],
-            Query.limit(5000),
-        ]);
-        return [...new Set(result.documents.map(doc => doc.group_id))];
+        const rows = await query(
+            `SELECT DISTINCT group_id FROM group_members WHERE ${conditions.join(' OR ')}`,
+            params
+        );
+        return rows.map(r => r.group_id);
     },
 
     getMemberDocsByUser: async (userId, phoneNumber = '') => {
-        const payerQueries = [Query.equal('user_id', userId)];
-        const creditorQueries = [Query.equal('to_user_id', userId)];
+        const conditions = [
+            'user_id = ?',
+            'to_user_id = ?',
+            'added_by = ?'
+        ];
+        const params = [userId, userId, userId];
 
         if (phoneNumber) {
             const variations = getSearchVariations(phoneNumber);
-            variations.forEach(v => {
-                payerQueries.push(Query.equal('phone_number', v));
-                creditorQueries.push(Query.equal('to_phone_number', v));
-            });
+            const placeholders = variations.map(() => '?').join(', ');
+            conditions.push(`phone_number IN (${placeholders})`);
+            params.push(...variations);
+            conditions.push(`to_phone_number IN (${placeholders})`);
+            params.push(...variations);
         }
 
-        const consolidatedQuery = [
-            Query.or([
-                payerQueries.length > 1 ? Query.or(payerQueries) : payerQueries[0],
-                creditorQueries.length > 1 ? Query.or(creditorQueries) : creditorQueries[0],
-                Query.equal('added_by', userId)
-            ]),
-            Query.limit(500),
-        ];
+        const rows = await query(
+            `SELECT * FROM group_members WHERE ${conditions.join(' OR ')} ORDER BY created_at DESC`,
+            params
+        );
 
-        const result = await databases.listDocuments(DATABASE_ID, GROUP_MEMBERS_COLLECTION_ID, consolidatedQuery);
-        return result.documents.map(doc => ({
-            id: doc.$id || doc.id,
-            group_id: doc.group_id,
-            user_id: doc.user_id || null,
-            added_by: doc.added_by,
-            name: doc.name,
-            phone_number: doc.phone_number,
-            is_registered: doc.is_registered,
-            expense_amount: parseFloat(doc.expense_amount) || 0,
-            is_paid: doc.is_paid || false,
-            upi_id: doc.upi_id || '',
-            to_user_id: doc.to_user_id || '',
-            to_name: doc.to_name || '',
-            to_phone_number: doc.to_phone_number || '',
-            to_upi_id: doc.to_upi_id || '',
-            joined_at: doc.$createdAt || doc.date,
-        }));
+        return rows.map(GroupModel._formatMember);
     },
 };
 

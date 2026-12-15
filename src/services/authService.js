@@ -2,7 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const UserModel = require('../models/userModel');
 const { sendOtpEmail } = require('../utils/emailService');
-const { generateOtp, storeOtp, verifyOtp } = require('../utils/otpStore');
+const { generateOtp } = require('../utils/otpStore');
 const { ROLES, JWT_EXPIRY, BCRYPT_SALT_ROUNDS } = require('../config/constants');
 const { normalizePhone } = require('../utils/phoneUtils');
 require('dotenv').config();
@@ -10,21 +10,40 @@ require('dotenv').config();
 /**
  * Auth Service — business logic for authentication
  */
+function otpDigest(email, purpose, code, expiry) {
+    return require('node:crypto').createHmac('sha256', process.env.JWT_SECRET)
+        .update(JSON.stringify([email.toLowerCase().trim(), purpose, code, expiry]))
+        .digest('hex').slice(0, 10);
+}
+
+async function consumeOtp(user, purpose, code) {
+    const expiry = Number(user.otp_expires_at);
+    if (/^\d{6}$/.test(code) && expiry > Date.now()) {
+        const digest = otpDigest(user.email, purpose, code, expiry);
+        const result = await require('../config/db').query(
+            'UPDATE users SET otp_code = NULL, otp_expires_at = NULL WHERE id = ? AND otp_code = ? AND otp_expires_at = ? AND otp_expires_at > ?',
+            [user.id, digest, expiry, Date.now()]);
+        if (result.affectedRows === 1) return;
+    }
+    throw Object.assign(new Error('Invalid or expired OTP.'), {statusCode: 400});
+}
+
 const AuthService = {
     /**
      * Register a new user
      */
     signup: async ({ mobile_number, email, username, full_name, password }) => {
-        // Normalize mobile number
-        const normalizedMobile = mobile_number;
+        const cleanEmail = email.toLowerCase().trim();
+        const cleanUsername = username.trim();
+        const normalizedMobile = normalizePhone(mobile_number);
 
         // Check for existing user
-        const existing = await UserModel.findExisting(email, username, normalizedMobile);
+        const existing = await UserModel.findExisting(cleanEmail, cleanUsername, normalizedMobile);
         if (existing) {
             let conflict = 'User';
-            if (existing.email === email) conflict = 'Email';
-            else if (existing.username === username) conflict = 'Username';
-            else if (existing.mobile_number === mobile_number) conflict = 'Mobile number';
+            if (existing.email === cleanEmail) conflict = 'Email';
+            else if (existing.username === cleanUsername) conflict = 'Username';
+            else if (existing.mobile_number === normalizedMobile) conflict = 'Mobile number';
             const err = new Error(`${conflict} already exists.`);
             err.statusCode = 409;
             throw err;
@@ -34,24 +53,25 @@ const AuthService = {
         const salt = await bcrypt.genSalt(BCRYPT_SALT_ROUNDS);
         const hashedPassword = await bcrypt.hash(password, salt);
 
+        const otp = generateOtp();
+        const expiresAt = Date.now() + (10 * 60 * 1000); // 10 minutes
+
         const newUser = await UserModel.create({
             mobile_number: normalizedMobile,
-            email: email.toLowerCase(),
-            username,
-            full_name,
+            email: cleanEmail,
+            username: cleanUsername,
+            full_name: full_name.trim(),
             password: hashedPassword,
             email_verified: false,
             role: ROLES.USER,
+            otp_code: otpDigest(cleanEmail, 'verify', otp, expiresAt),
+            otp_expires_at: expiresAt
         });
 
-        // Send OTP
-        const otp = generateOtp();
-        await UserModel.updateById(newUser.id, {
-            otp_code: otp,
-            otp_expires_at: Date.now() + (5 * 60 * 1000)
+        // Send OTP email
+        await sendOtpEmail(cleanEmail, otp).catch(e => {
+            console.error('Failed to send signup OTP email:', e.message);
         });
-
-        await sendOtpEmail(email, otp);
 
         return newUser;
     },
@@ -60,29 +80,18 @@ const AuthService = {
      * Verify email OTP
      */
     verifyEmail: async (email, otp) => {
-        const user = await UserModel.findByEmail(email);
+        const cleanEmail = (email || '').toLowerCase().trim();
+        const inputOtp = String(otp || '').trim();
+
+        const user = await UserModel.findByEmail(cleanEmail);
         if (!user) {
             const err = new Error('User not found.');
             err.statusCode = 404;
             throw err;
         }
 
-        if (!user.otp_code || user.otp_code !== String(otp) || Date.now() > user.otp_expires_at) {
-            // Optional: clear OTP if expired
-            if (user.otp_expires_at && Date.now() > user.otp_expires_at) {
-                await UserModel.updateById(user.$id || user.id, { otp_code: '', otp_expires_at: null });
-            }
-            const err = new Error('Invalid or expired OTP.');
-            err.statusCode = 400;
-            throw err;
-        }
-
-        // Clear OTP and mark verified
-        const updatedUser = await UserModel.updateById(user.$id || user.id, {
-            email_verified: true,
-            otp_code: '',
-            otp_expires_at: null
-        });
+        await consumeOtp(user, 'verify', inputOtp);
+        const updatedUser = await UserModel.updateById(user.id, { email_verified: true });
 
         // Claim orphaned memberships
         const mobile = updatedUser.mobile_number || updatedUser.phone_number;
@@ -101,7 +110,8 @@ const AuthService = {
      * Resend OTP for email verification
      */
     resendOtp: async (email) => {
-        const user = await UserModel.findByEmail(email);
+        const cleanEmail = (email || '').toLowerCase().trim();
+        const user = await UserModel.findByEmail(cleanEmail);
         if (!user) {
             const err = new Error('User not found.');
             err.statusCode = 404;
@@ -113,18 +123,20 @@ const AuthService = {
             throw err;
         }
         const otp = generateOtp();
+        const expiresAt = Date.now() + (10 * 60 * 1000);
         await UserModel.updateById(user.$id || user.id, {
-            otp_code: otp,
-            otp_expires_at: Date.now() + (5 * 60 * 1000)
+            otp_code: otpDigest(cleanEmail, 'verify', otp, expiresAt),
+            otp_expires_at: expiresAt
         });
-        await sendOtpEmail(email, otp);
+        await sendOtpEmail(cleanEmail, otp);
     },
 
     /**
      * Login with email/mobile + password
      */
     login: async (email_or_mobile, password) => {
-        const user = await UserModel.findByEmailOrMobile(email_or_mobile);
+        const cleanIdentifier = (email_or_mobile || '').trim();
+        const user = await UserModel.findByEmailOrMobile(cleanIdentifier);
         if (!user) {
             const err = new Error('Invalid credentials.');
             err.statusCode = 401;
@@ -146,7 +158,7 @@ const AuthService = {
 
         const token = AuthService._generateToken(user);
 
-        // Proactively claim memberships on login too (in case verify was skipped or happened before bugfix)
+        // Proactively claim memberships on login too
         const mobile = user.mobile_number || user.phone_number;
         if (mobile) {
             const normalizedMobile = normalizePhone(mobile);
@@ -171,7 +183,8 @@ const AuthService = {
      * Request OTP for email-only login
      */
     loginOtpRequest: async (email) => {
-        const user = await UserModel.findByEmail(email);
+        const cleanEmail = (email || '').toLowerCase().trim();
+        const user = await UserModel.findByEmail(cleanEmail);
         if (!user) {
             const err = new Error('User not found.');
             err.statusCode = 404;
@@ -183,40 +196,29 @@ const AuthService = {
             throw err;
         }
         const otp = generateOtp();
+        const expiresAt = Date.now() + (10 * 60 * 1000);
         await UserModel.updateById(user.$id || user.id, {
-            otp_code: otp,
-            otp_expires_at: Date.now() + (5 * 60 * 1000)
+            otp_code: otpDigest(cleanEmail, 'login', otp, expiresAt),
+            otp_expires_at: expiresAt
         });
-        await sendOtpEmail(email, otp);
+        await sendOtpEmail(cleanEmail, otp);
     },
 
     /**
      * Verify OTP and login
      */
     loginOtpVerify: async (email, otp) => {
-        const user = await UserModel.findByEmail(email);
+        const cleanEmail = (email || '').toLowerCase().trim();
+        const inputOtp = String(otp || '').trim();
+
+        const user = await UserModel.findByEmail(cleanEmail);
         if (!user) {
             const err = new Error('User not found.');
             err.statusCode = 404;
             throw err;
         }
 
-        if (!user.otp_code || user.otp_code !== String(otp) || Date.now() > user.otp_expires_at) {
-            // Optional: clear OTP if expired
-            if (user.otp_expires_at && Date.now() > user.otp_expires_at) {
-                await UserModel.updateById(user.$id || user.id, { otp_code: '', otp_expires_at: null });
-            }
-            const err = new Error('Invalid or expired OTP.');
-            err.statusCode = 400;
-            throw err;
-        }
-
-        // Clear the OTP
-        await UserModel.updateById(user.$id || user.id, {
-            otp_code: '',
-            otp_expires_at: null
-        });
-
+        await consumeOtp(user, 'login', inputOtp);
         const token = AuthService._generateToken(user);
 
         // Proactively claim memberships on login too
@@ -244,7 +246,8 @@ const AuthService = {
      * Request OTP for password reset
      */
     forgotPasswordRequest: async (email) => {
-        const user = await UserModel.findByEmail(email);
+        const cleanEmail = (email || '').toLowerCase().trim();
+        const user = await UserModel.findByEmail(cleanEmail);
         if (!user) {
             const err = new Error('User with this email does not exist.');
             err.statusCode = 404;
@@ -252,38 +255,35 @@ const AuthService = {
         }
 
         const otp = generateOtp();
+        const expiresAt = Date.now() + (10 * 60 * 1000);
         await UserModel.updateById(user.$id || user.id, {
-            otp_code: otp,
-            otp_expires_at: Date.now() + (10 * 60 * 1000) // 10 minutes for password reset
+            otp_code: otpDigest(cleanEmail, 'reset', otp, expiresAt),
+            otp_expires_at: expiresAt
         });
 
-        await sendOtpEmail(email, otp);
+        await sendOtpEmail(cleanEmail, otp);
     },
 
     /**
      * Reset password using OTP
      */
     forgotPasswordReset: async (email, otp, newPassword) => {
-        const user = await UserModel.findByEmail(email);
+        const cleanEmail = (email || '').toLowerCase().trim();
+        const inputOtp = String(otp || '').trim();
+
+        const user = await UserModel.findByEmail(cleanEmail);
         if (!user) {
             const err = new Error('User not found.');
             err.statusCode = 404;
             throw err;
         }
 
-        if (!user.otp_code || user.otp_code !== String(otp) || Date.now() > user.otp_expires_at) {
-            const err = new Error('Invalid or expired OTP.');
-            err.statusCode = 400;
-            throw err;
-        }
-
+        await consumeOtp(user, 'reset', inputOtp);
         const salt = await bcrypt.genSalt(BCRYPT_SALT_ROUNDS);
         const hashedPassword = await bcrypt.hash(newPassword, salt);
 
         await UserModel.updateById(user.$id || user.id, {
-            password: hashedPassword,
-            otp_code: '',
-            otp_expires_at: null
+            password: hashedPassword
         });
     },
 
@@ -292,7 +292,7 @@ const AuthService = {
     _generateToken: (user) => {
         return jwt.sign(
             { id: user.id || user.$id, email: user.email, username: user.username, role: user.role },
-            process.env.JWT_SECRET || 'split_expense_jwt_secret_key_2024',
+            process.env.JWT_SECRET,
             { expiresIn: JWT_EXPIRY }
         );
     },

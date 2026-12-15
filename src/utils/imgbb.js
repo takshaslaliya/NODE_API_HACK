@@ -1,4 +1,5 @@
-const IMGBB_API_KEY = 'd5cacdf5d16c4f01cf6b5159d6d5051f';
+require('dotenv').config();
+const IMGBB_API_KEY = process.env.IMGBB_API_KEY;
 const IMGBB_UPLOAD_URL = 'https://api.imgbb.com/1/upload';
 
 const uploadToImgbb = async (fileBuffer, fileName) => {

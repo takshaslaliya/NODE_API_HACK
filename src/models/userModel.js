@@ -1,141 +1,146 @@
-const { databases, DATABASE_ID, USERS_COLLECTION_ID, Query, ID } = require('../config/appwrite');
+const { query, getPool } = require('../config/db');
 const { getSearchVariations } = require('../utils/phoneUtils');
+const crypto = require('crypto');
+
+function generateId() {
+    return crypto.randomBytes(8).toString('hex');
+}
 
 /**
- * User Model — all database operations using Appwrite
+ * User Model — MySQL Database Operations
  */
 const UserModel = {
+    /**
+     * Map database row to standard user object
+     */
+    _formatUser: (row) => {
+        if (!row) return null;
+        return {
+            id: row.id,
+            $id: row.id,
+            username: row.username,
+            full_name: row.full_name,
+            email: row.email,
+            mobile_number: row.mobile_number,
+            password: row.password,
+            upi_id: row.upi_id || '',
+            email_verified: Boolean(row.email_verified),
+            role: row.role || 'user',
+            profile_photo_url: row.profile_photo_url || '',
+            profile_photo_delete_url: row.profile_photo_delete_url || '',
+            otp_code: row.otp_code || '',
+            otp_expires_at: row.otp_expires_at ? Number(row.otp_expires_at) : null,
+            created_at: row.created_at,
+            $createdAt: row.created_at,
+            updated_at: row.updated_at,
+            $updatedAt: row.updated_at
+        };
+    },
+
     /**
      * Find user by email
      */
     findByEmail: async (email) => {
-        const result = await databases.listDocuments(DATABASE_ID, USERS_COLLECTION_ID, [
-            Query.equal('email', email.toLowerCase()),
-            Query.limit(1),
-        ]);
-        return result.documents.length > 0 ? result.documents[0] : null;
+        const rows = await query(
+            'SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1',
+            [email]
+        );
+        return rows.length > 0 ? UserModel._formatUser(rows[0]) : null;
     },
 
     /**
      * Find user by mobile number
      */
     findByMobileNumber: async (mobile_number) => {
-        // Find by mobile number including variations (e.g. with/without +91)
-        const phoneVariations = getSearchVariations(mobile_number);
-        const mobileQueries = phoneVariations.map(v => Query.equal('mobile_number', v));
+        const variations = getSearchVariations(mobile_number);
+        if (variations.length === 0) return null;
 
-        const result = await databases.listDocuments(DATABASE_ID, USERS_COLLECTION_ID, [
-            Query.or(mobileQueries),
-            Query.limit(1),
-        ]);
-        return result.documents.length > 0 ? result.documents[0] : null;
+        const placeholders = variations.map(() => '?').join(', ');
+        const rows = await query(
+            `SELECT * FROM users WHERE mobile_number IN (${placeholders}) LIMIT 1`,
+            variations
+        );
+        return rows.length > 0 ? UserModel._formatUser(rows[0]) : null;
     },
 
     /**
      * Find user by ID
      */
     findById: async (id) => {
-        try {
-            const doc = await databases.getDocument(DATABASE_ID, USERS_COLLECTION_ID, id);
-            return {
-                id: doc.$id,
-                email: doc.email,
-                username: doc.username,
-                full_name: doc.full_name,
-                mobile_number: doc.mobile_number,
-                upi_id: doc.upi_id || '',
-                email_verified: doc.email_verified,
-                role: doc.role,
-                profile_photo_url: doc.profile_photo_url || '',
-                profile_photo_delete_url: doc.profile_photo_delete_url || '',
-                created_at: doc.$createdAt,
-            };
-        } catch (e) {
-            if (e.code === 404) return null;
-            throw e;
-        }
+        const rows = await query('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
+        return rows.length > 0 ? UserModel._formatUser(rows[0]) : null;
     },
 
     /**
      * Find user by email or mobile number
      */
     findByEmailOrMobile: async (identifier) => {
-        const queries = [Query.equal('email', identifier.toLowerCase())];
+        if (!identifier) return null;
 
-        // If it doesn't look like an email, treat as potential phone and add variations
-        if (!identifier.includes('@')) {
-            const variations = getSearchVariations(identifier);
-            variations.forEach(v => queries.push(Query.equal('mobile_number', v)));
-        } else {
-            // Also check mobile with exact identifier just in case someone has a weird mobile
-            queries.push(Query.equal('mobile_number', identifier));
+        if (identifier.includes('@')) {
+            const rows = await query(
+                'SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1',
+                [identifier]
+            );
+            return rows.length > 0 ? UserModel._formatUser(rows[0]) : null;
         }
 
-        const result = await databases.listDocuments(DATABASE_ID, USERS_COLLECTION_ID, [
-            Query.or(queries),
-            Query.limit(1),
-        ]);
-
-        return result.documents.length > 0 ? result.documents[0] : null;
+        const variations = getSearchVariations(identifier);
+        const placeholders = variations.map(() => '?').join(', ');
+        const rows = await query(
+            `SELECT * FROM users WHERE mobile_number IN (${placeholders}) OR LOWER(email) = LOWER(?) LIMIT 1`,
+            [...variations, identifier]
+        );
+        return rows.length > 0 ? UserModel._formatUser(rows[0]) : null;
     },
 
     /**
      * Check if a user exists with the given email, username, or mobile
      */
     findExisting: async (email, username, mobile_number) => {
-        const phoneVariations = getSearchVariations(mobile_number);
-        const mobileQueries = phoneVariations.map(v => Query.equal('mobile_number', v));
+        const variations = getSearchVariations(mobile_number);
+        const phonePlaceholders = variations.map(() => '?').join(', ');
 
-        const queries = [
-            databases.listDocuments(DATABASE_ID, USERS_COLLECTION_ID, [
-                Query.equal('email', email.toLowerCase()),
-                Query.limit(1),
-            ]),
-            databases.listDocuments(DATABASE_ID, USERS_COLLECTION_ID, [
-                Query.equal('username', username),
-                Query.limit(1),
-            ]),
-            databases.listDocuments(DATABASE_ID, USERS_COLLECTION_ID, [
-                Query.or(mobileQueries),
-                Query.limit(1),
-            ]),
-        ];
+        const sql = `
+            SELECT * FROM users 
+            WHERE LOWER(email) = LOWER(?) 
+               OR LOWER(username) = LOWER(?) 
+               OR mobile_number IN (${phonePlaceholders})
+            LIMIT 1
+        `;
 
-        const [emailRes, usernameRes, mobileRes] = await Promise.all(queries);
-
-        if (emailRes.documents.length > 0) return { ...emailRes.documents[0], id: emailRes.documents[0].$id };
-        if (usernameRes.documents.length > 0) return { ...usernameRes.documents[0], id: usernameRes.documents[0].$id };
-        if (mobileRes.documents.length > 0) return { ...mobileRes.documents[0], id: mobileRes.documents[0].$id };
-
-        return null;
+        const rows = await query(sql, [email, username, ...variations]);
+        return rows.length > 0 ? UserModel._formatUser(rows[0]) : null;
     },
 
     /**
      * Create a new user
      */
     create: async (userData) => {
-        const doc = await databases.createDocument(DATABASE_ID, USERS_COLLECTION_ID, ID.unique(), {
-            username: userData.username,
-            full_name: userData.full_name,
-            email: userData.email.toLowerCase(),
-            mobile_number: userData.mobile_number,
-            password: userData.password,
-            email_verified: userData.email_verified || false,
-            role: userData.role || 'user',
-        });
-        return {
-            id: doc.$id,
-            email: doc.email,
-            username: doc.username,
-            full_name: doc.full_name,
-            mobile_number: doc.mobile_number,
-            upi_id: doc.upi_id || '',
-            email_verified: doc.email_verified,
-            role: doc.role,
-            profile_photo_url: doc.profile_photo_url || '',
-            profile_photo_delete_url: doc.profile_photo_delete_url || '',
-            created_at: doc.$createdAt,
-        };
+        const id = userData.id || generateId();
+        const emailVerified = userData.email_verified === true ? 1 : 0;
+
+        await query(
+            `INSERT INTO users (id, username, full_name, email, mobile_number, password, upi_id, email_verified, role, profile_photo_url, profile_photo_delete_url, otp_code, otp_expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                id,
+                userData.username,
+                userData.full_name || userData.username,
+                userData.email.toLowerCase(),
+                userData.mobile_number || '',
+                userData.password,
+                userData.upi_id || '',
+                emailVerified,
+                userData.role || 'user',
+                userData.profile_photo_url || '',
+                userData.profile_photo_delete_url || '',
+                userData.otp_code || null,
+                userData.otp_expires_at || null
+            ]
+        );
+
+        return await UserModel.findById(id);
     },
 
     /**
@@ -144,88 +149,70 @@ const UserModel = {
     updateByEmail: async (email, updates) => {
         const user = await UserModel.findByEmail(email);
         if (!user) throw new Error('User not found');
-        const doc = await databases.updateDocument(DATABASE_ID, USERS_COLLECTION_ID, user.$id, updates);
-        return {
-            id: doc.$id,
-            email: doc.email,
-            username: doc.username,
-            full_name: doc.full_name,
-            mobile_number: doc.mobile_number,
-            upi_id: doc.upi_id || '',
-            email_verified: doc.email_verified,
-            role: doc.role,
-            profile_photo_url: doc.profile_photo_url || '',
-            profile_photo_delete_url: doc.profile_photo_delete_url || '',
-        };
+        return await UserModel.updateById(user.id, updates);
     },
 
     /**
      * Update user fields by ID
      */
     updateById: async (id, updates) => {
-        const doc = await databases.updateDocument(DATABASE_ID, USERS_COLLECTION_ID, id, updates);
-        return {
-            id: doc.$id,
-            email: doc.email,
-            username: doc.username,
-            full_name: doc.full_name,
-            mobile_number: doc.mobile_number,
-            upi_id: doc.upi_id || '',
-            email_verified: doc.email_verified,
-            role: doc.role,
-            profile_photo_url: doc.profile_photo_url || '',
-            profile_photo_delete_url: doc.profile_photo_delete_url || '',
-        };
+        const keys = Object.keys(updates);
+        if (keys.length === 0) return await UserModel.findById(id);
+
+        const setClauses = [];
+        const values = [];
+
+        for (const [key, val] of Object.entries(updates)) {
+            let col = key;
+            let finalVal = val;
+
+            if (key === 'email_verified') {
+                finalVal = val === true ? 1 : 0;
+            } else if (key === 'email') {
+                finalVal = (val || '').toLowerCase();
+            } else if (key === 'otp_expires_at') {
+                finalVal = val ? Number(val) : null;
+            }
+
+            setClauses.push(`\`${col}\` = ?`);
+            values.push(finalVal);
+        }
+
+        values.push(id);
+
+        await query(
+            `UPDATE users SET ${setClauses.join(', ')} WHERE id = ?`,
+            values
+        );
+
+        return await UserModel.findById(id);
     },
 
     /**
-     * Get all users (admin only)
+     * Get all users (admin)
      */
     findAll: async () => {
-        // Appwrite limit max is 100, we'll fetch up to 100 or loop if needed. Let's just fetch default max 5000 if we could, but Appwrite limit max is 5000.
-        const result = await databases.listDocuments(DATABASE_ID, USERS_COLLECTION_ID, [
-            Query.orderDesc('$createdAt'),
-            Query.limit(5000), // High limit to fetch all typical users in one go
-        ]);
-        const users = result.documents.map((doc) => ({
-            id: doc.$id,
-            email: doc.email,
-            username: doc.username,
-            full_name: doc.full_name,
-            mobile_number: doc.mobile_number,
-            upi_id: doc.upi_id || '',
-            email_verified: doc.email_verified,
-            role: doc.role,
-            profile_photo_url: doc.profile_photo_url || '',
-            profile_photo_delete_url: doc.profile_photo_delete_url || '',
-            created_at: doc.$createdAt,
-        }));
-        return users;
+        const rows = await query('SELECT * FROM users ORDER BY created_at DESC');
+        return rows.map(UserModel._formatUser);
     },
 
     /**
-     * Delete user by ID (admin only)
+     * Delete user by ID
      */
     deleteById: async (id) => {
         const user = await UserModel.findById(id);
         if (!user) throw new Error('User not found');
-        await databases.deleteDocument(DATABASE_ID, USERS_COLLECTION_ID, id);
+        await query('DELETE FROM users WHERE id = ?', [id]);
         return { id: user.id, email: user.email, username: user.username };
     },
 
     /**
-     * Update user role (admin only)
+     * Update user role
      */
     updateRole: async (id, role) => {
-        const doc = await databases.updateDocument(DATABASE_ID, USERS_COLLECTION_ID, id, { role });
-        return {
-            id: doc.$id,
-            email: doc.email,
-            username: doc.username,
-            full_name: doc.full_name,
-            role: doc.role,
-        };
-    },
+        await query('UPDATE users SET role = ? WHERE id = ?', [role, id]);
+        return await UserModel.findById(id);
+    }
 };
 
 module.exports = UserModel;

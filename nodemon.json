@@ -6,6 +6,7 @@
     "ext": "js,json",
     "ignore": [
         "wa_sessions/**",
+        "wa_media/**",
         "node_modules/**"
     ]
 }

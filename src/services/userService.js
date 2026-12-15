@@ -1,6 +1,7 @@
 const UserModel = require('../models/userModel');
 const GroupModel = require('../models/groupModel');
 const PersonalExpenseModel = require('../models/personalExpenseModel');
+const { query } = require('../config/db');
 const bcrypt = require('bcryptjs');
 const { ROLES, BCRYPT_SALT_ROUNDS } = require('../config/constants');
 const { normalizePhone } = require('../utils/phoneUtils');
@@ -118,7 +119,7 @@ const UserService = {
         ]);
 
         // 1. Calculate money I owe to others
-        const subgroupsIOweTo = myMemberDocs.filter(m => !m.is_paid && m.expense_amount > 0);
+        const subgroupsIOweTo = myMemberDocs.filter(m => !m.is_paid && (m.remaining_amount ?? m.expense_amount) > 0);
         let money_to_send = 0;
 
         if (subgroupsIOweTo.length > 0) {
@@ -131,7 +132,7 @@ const UserService = {
             for (const memberDoc of subgroupsIOweTo) {
                 const group = groupsMap[memberDoc.group_id];
                 if (group && group.parent_id && group.created_by !== userId) {
-                    money_to_send += memberDoc.expense_amount;
+                    money_to_send += (memberDoc.remaining_amount ?? memberDoc.expense_amount);
                 }
             }
         }
@@ -156,8 +157,9 @@ const UserService = {
             membersResults.forEach(members => {
                 for (const member of members) {
                     // If member is not me, and hasn't paid, they owe me
-                    if (member.user_id !== userId && !member.is_paid && member.expense_amount > 0) {
-                        money_to_receive += member.expense_amount;
+                    const owed = member.remaining_amount ?? member.expense_amount;
+                    if (member.user_id !== userId && !member.is_paid && owed > 0) {
+                        money_to_receive += owed;
                     }
                 }
             });
@@ -432,6 +434,11 @@ const UserService = {
             });
         }
 
+        // Group splits have no category of their own; label them for category charts.
+        for (const item of statsMap) {
+            if (!item.category) item.category = item.group_id ? 'Group Split' : 'General';
+        }
+
         // Sort by date descending
         return statsMap.sort((a, b) => new Date(b.date) - new Date(a.date));
     },
@@ -623,6 +630,7 @@ const UserService = {
         if (updates.category) allowed.category = updates.category;
         if (updates.date) allowed.date = updates.date;
         if (updates.description !== undefined) allowed.description = updates.description;
+        if (updates.type === 'Spent' || updates.type === 'Income') allowed.is_spent = updates.type === 'Spent';
 
         return await PersonalExpenseModel.update(expenseId, allowed);
     },
@@ -640,7 +648,14 @@ const UserService = {
             const err = new Error('Unauthorized.');
             err.statusCode = 403; throw err;
         }
-        return await PersonalExpenseModel.delete(expenseId);
+        await PersonalExpenseModel.delete(expenseId);
+        // A bank SMS saved as this expense goes back to the bank review list.
+        try {
+            await query('UPDATE bank_transactions SET reviewed_as = NULL, personal_expense_id = NULL WHERE user_id = ? AND personal_expense_id = ?', [userId, expenseId]);
+        } catch (e) {
+            console.error('Could not release bank transaction:', e.message);
+        }
+        return true;
     },
 };
 

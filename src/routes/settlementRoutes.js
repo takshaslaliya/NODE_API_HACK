@@ -14,4 +14,9 @@ router.post('/settle', settlementController.settleAllWithPerson);
 // POST /api/settlement/notify-paid
 router.post('/notify-paid', settlementController.notifyPaid);
 
+// Notes per person: GET ?person_phone= (list) or no query (counts per person)
+router.get('/notes', settlementController.listNotes);
+router.post('/notes', settlementController.addNote);
+router.delete('/notes/:id', settlementController.deleteNote);
+
 module.exports = router;

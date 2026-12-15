@@ -1,58 +1,107 @@
-const { databases, DATABASE_ID, PERSONAL_EXPENSES_COLLECTION_ID, Query, ID } = require('../config/appwrite');
+const { query } = require('../config/db');
+const crypto = require('crypto');
+
+function generateId() {
+    return crypto.randomBytes(8).toString('hex');
+}
 
 const PersonalExpenseModel = {
-    create: async (data) => {
-        const doc = await databases.createDocument(DATABASE_ID, PERSONAL_EXPENSES_COLLECTION_ID, ID.unique(), {
-            user_id: data.user_id,
-            name: data.name,
-            amount: data.amount,
-            category: data.category || 'General',
-            date: data.date || new Date().toISOString(),
-            is_spent: data.is_spent ?? true, // true: I spent money, false: I received money (e.g. refund/bonus)
-            description: data.description || '',
-            is_paid: data.is_paid ?? false
-        });
+    _formatExpense: (row) => {
+        if (!row) return null;
         return {
-            id: doc.$id || doc.id,
-            ...doc,
-            createdAt: doc.$createdAt
+            id: row.id,
+            $id: row.id,
+            user_id: row.user_id,
+            name: row.name,
+            amount: parseFloat(row.amount) || 0,
+            category: row.category || 'General',
+            date: row.date ? new Date(row.date).toISOString() : new Date().toISOString(),
+            is_spent: Boolean(row.is_spent),
+            description: row.description || '',
+            is_paid: Boolean(row.is_paid),
+            created_at: row.created_at,
+            createdAt: row.created_at,
+            $createdAt: row.created_at,
+            updated_at: row.updated_at,
+            $updatedAt: row.updated_at
         };
+    },
+
+    create: async (data) => {
+        const id = data.id || generateId();
+        const amount = parseFloat(data.amount) || 0;
+        const isSpent = data.is_spent === false ? 0 : 1;
+        const isPaid = data.is_paid === true ? 1 : 0;
+        const date = data.date ? new Date(data.date) : new Date();
+
+        await query(
+            `INSERT INTO personal_expenses (id, user_id, name, amount, category, date, is_spent, description, is_paid)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                id,
+                data.user_id,
+                data.name,
+                amount,
+                data.category || 'General',
+                date,
+                isSpent,
+                data.description || '',
+                isPaid
+            ]
+        );
+
+        return await PersonalExpenseModel.findById(id);
     },
 
     findByUser: async (userId) => {
-        const result = await databases.listDocuments(DATABASE_ID, PERSONAL_EXPENSES_COLLECTION_ID, [
-            Query.equal('user_id', userId),
-            Query.orderDesc('date'),
-        ]);
-        return result.documents.map(doc => ({
-            id: doc.$id || doc.id,
-            ...doc,
-            createdAt: doc.$createdAt
-        }));
+        const rows = await query(
+            'SELECT * FROM personal_expenses WHERE user_id = ? ORDER BY date DESC',
+            [userId]
+        );
+        return rows.map(PersonalExpenseModel._formatExpense);
     },
 
     update: async (id, updates) => {
-        const doc = await databases.updateDocument(DATABASE_ID, PERSONAL_EXPENSES_COLLECTION_ID, id, updates);
-        return {
-            id: doc.$id || doc.id,
-            ...doc,
-            createdAt: doc.$createdAt
-        };
+        const keys = Object.keys(updates);
+        if (keys.length === 0) return await PersonalExpenseModel.findById(id);
+
+        const setClauses = [];
+        const values = [];
+
+        for (const [key, val] of Object.entries(updates)) {
+            let col = key;
+            let finalVal = val;
+
+            if (key === 'is_spent' || key === 'is_paid') {
+                finalVal = val === true ? 1 : 0;
+            } else if (key === 'amount') {
+                finalVal = parseFloat(val) || 0;
+            } else if (key === 'date') {
+                finalVal = val ? new Date(val) : new Date();
+            }
+
+            setClauses.push(`\`${col}\` = ?`);
+            values.push(finalVal);
+        }
+
+        values.push(id);
+
+        await query(
+            `UPDATE personal_expenses SET ${setClauses.join(', ')} WHERE id = ?`,
+            values
+        );
+
+        return await PersonalExpenseModel.findById(id);
     },
 
     delete: async (id) => {
-        return await databases.deleteDocument(DATABASE_ID, PERSONAL_EXPENSES_COLLECTION_ID, id);
+        await query('DELETE FROM personal_expenses WHERE id = ?', [id]);
+        return true;
     },
 
     findById: async (id) => {
-        try {
-            const doc = await databases.getDocument(DATABASE_ID, PERSONAL_EXPENSES_COLLECTION_ID, id);
-            return {
-                id: doc.$id || doc.id,
-                ...doc,
-                createdAt: doc.$createdAt
-            };
-        } catch (e) { return null; }
+        const rows = await query('SELECT * FROM personal_expenses WHERE id = ? LIMIT 1', [id]);
+        return rows.length > 0 ? PersonalExpenseModel._formatExpense(rows[0]) : null;
     }
 };
 

@@ -1,47 +1,56 @@
-const { databases, DATABASE_ID, ACHIEVEMENTS_COLLECTION_ID, USER_ACHIEVEMENTS_COLLECTION_ID, Query, ID } = require('../config/appwrite');
+const { query } = require('../config/db');
+const crypto = require('crypto');
+
+function generateId() {
+    return crypto.randomBytes(8).toString('hex');
+}
 
 const AchievementsService = {
     /**
      * Get all available achievements
      */
     getAllAchievements: async () => {
-        const response = await databases.listDocuments(
-            DATABASE_ID,
-            ACHIEVEMENTS_COLLECTION_ID,
-            [Query.orderAsc('gold_required')]
-        );
-        return response.documents;
+        const rows = await query('SELECT * FROM achievements ORDER BY gold_required ASC');
+        return rows.map(r => ({
+            id: r.id,
+            $id: r.id,
+            title: r.title,
+            description: r.description,
+            type: r.type,
+            gold_required: parseInt(r.gold_required, 10) || 1,
+            icon: r.icon || '',
+            points: parseInt(r.points, 10) || 0,
+            created_at: r.created_at,
+            $createdAt: r.created_at
+        }));
     },
 
     /**
      * Get user's achievements with progress
      */
     getUserAchievements: async (userId) => {
-        // Get all achievements
         const allAchievements = await AchievementsService.getAllAchievements();
 
-        // Get user's progress
-        const userProgress = await databases.listDocuments(
-            DATABASE_ID,
-            USER_ACHIEVEMENTS_COLLECTION_ID,
-            [Query.equal('user_id', userId)]
+        const userProgress = await query(
+            'SELECT * FROM user_achievements WHERE user_id = ?',
+            [userId]
         );
 
         const progressMap = {};
-        userProgress.documents.forEach(up => {
+        userProgress.forEach(up => {
             progressMap[up.achievement_id] = up;
         });
 
-        // Combine
         return allAchievements.map(ach => {
-            const progress = progressMap[ach.$id];
+            const progress = progressMap[ach.id];
             return {
-                id: ach.$id,
+                id: ach.id,
                 title: ach.title,
                 description: ach.description,
                 type: ach.type,
-                is_unlocked: progress ? progress.is_unlocked : false,
-                unlocked_at: progress ? progress.unlocked_at : null
+                current_progress: progress ? parseInt(progress.current_progress, 10) : 0,
+                is_unlocked: progress ? Boolean(progress.is_unlocked) : false,
+                unlocked_at: progress && progress.unlocked_at ? new Date(progress.unlocked_at).toISOString() : null
             };
         });
     },
@@ -51,78 +60,59 @@ const AchievementsService = {
      * type: 'regular_split', 'sub_split', 'app_usage'
      */
     trackAction: async (userId, type, increment = 1) => {
-        // Find all achievements for this type
-        const achievementsList = await databases.listDocuments(
-            DATABASE_ID,
-            ACHIEVEMENTS_COLLECTION_ID,
-            [Query.equal('type', type)]
+        const achievementsList = await query(
+            'SELECT * FROM achievements WHERE type = ?',
+            [type]
         );
 
-        if (achievementsList.documents.length === 0) return []; // No achievements for this action
+        if (achievementsList.length === 0) return [];
 
         const unlockedNow = [];
 
-        for (const achievement of achievementsList.documents) {
-            // Check current progress
-            const existingProgress = await databases.listDocuments(
-                DATABASE_ID,
-                USER_ACHIEVEMENTS_COLLECTION_ID,
-                [
-                    Query.equal('user_id', userId),
-                    Query.equal('achievement_id', achievement.$id)
-                ]
+        for (const achievement of achievementsList) {
+            const existing = await query(
+                'SELECT * FROM user_achievements WHERE user_id = ? AND achievement_id = ? LIMIT 1',
+                [userId, achievement.id]
             );
 
-            let progressDoc;
             let newProgress = increment;
 
-            if (existingProgress.documents.length > 0) {
-                progressDoc = existingProgress.documents[0];
+            if (existing.length > 0) {
+                const progressDoc = existing[0];
                 if (progressDoc.is_unlocked) continue; // Already unlocked
 
-                newProgress = progressDoc.current_progress + increment;
-                const isUnlocked = newProgress >= achievement.gold_required;
+                newProgress = parseInt(progressDoc.current_progress, 10) + increment;
+                const isUnlocked = newProgress >= (achievement.gold_required || 1);
+                const unlockedAt = isUnlocked ? new Date() : null;
 
-                await databases.updateDocument(
-                    DATABASE_ID,
-                    USER_ACHIEVEMENTS_COLLECTION_ID,
-                    progressDoc.$id,
-                    {
-                        current_progress: newProgress,
-                        is_unlocked: isUnlocked,
-                        unlocked_at: isUnlocked ? new Date().toISOString() : null,
-                        updated_at: new Date().toISOString()
-                    }
+                await query(
+                    `UPDATE user_achievements 
+                     SET current_progress = ?, is_unlocked = ?, unlocked_at = ?
+                     WHERE id = ?`,
+                    [newProgress, isUnlocked ? 1 : 0, unlockedAt, progressDoc.id]
                 );
 
                 if (isUnlocked) {
                     unlockedNow.push({
-                        id: achievement.$id,
+                        id: achievement.id,
                         title: achievement.title,
                         description: achievement.description
                     });
                 }
             } else {
-                const isUnlocked = newProgress >= achievement.gold_required;
+                const id = generateId();
+                const isUnlocked = newProgress >= (achievement.gold_required || 1);
+                const unlockedAt = isUnlocked ? new Date() : null;
 
-                await databases.createDocument(
-                    DATABASE_ID,
-                    USER_ACHIEVEMENTS_COLLECTION_ID,
-                    ID.unique(),
-                    {
-                        user_id: userId,
-                        achievement_id: achievement.$id,
-                        current_progress: newProgress,
-                        is_unlocked: isUnlocked,
-                        unlocked_at: isUnlocked ? new Date().toISOString() : null,
-                        created_at: new Date().toISOString(),
-                        updated_at: new Date().toISOString()
-                    }
+                await query(
+                    `INSERT INTO user_achievements (id, user_id, achievement_id, current_progress, is_unlocked, unlocked_at)
+                     VALUES (?, ?, ?, ?, ?, ?)`,
+                    [id, userId, achievement.id, newProgress, isUnlocked ? 1 : 0, unlockedAt]
                 );
 
                 if (isUnlocked) {
                     unlockedNow.push({
-                        id: achievement.$id,
+                        id: achievement.id,
                         title: achievement.title,
                         description: achievement.description
                     });

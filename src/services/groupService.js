@@ -1,3 +1,4 @@
+const { transaction } = require('../config/db');
 const GroupModel = require('../models/groupModel');
 const UserModel = require('../models/userModel');
 const { normalizePhone } = require('../utils/phoneUtils');
@@ -9,7 +10,7 @@ const GroupService = {
     /**
      * Create a top-level group and auto-add creator as member
      */
-    createGroup: async (userId, { name, description }) => {
+    createGroup: async (userId, { name, description }) => transaction(async () => {
         const creator = await UserModel.findById(userId);
         const group = await GroupModel.create({
             name, description: description || '', created_by: userId, parent_id: '', total_expense: 0,
@@ -21,13 +22,13 @@ const GroupService = {
             is_registered: true, expense_amount: 0,
         });
         return group;
-    },
+    }),
 
     /**
      * Create a sub-group with total_expense and members + their shares
      * members = [{ name, phone_number, expense_amount }]
      */
-    createSubGroup: async (userId, parentId, { name, description, total_expense, members }) => {
+    createSubGroup: async (userId, parentId, { name, description, total_expense, members }) => transaction(async () => {
         const parent = await GroupModel.findById(parentId);
         if (!parent) {
             const err = new Error('Parent group not found.');
@@ -65,7 +66,21 @@ const GroupService = {
         // Add members with their expense shares concurrently
         const addedMembers = [];
         if (members && Array.isArray(members)) {
-            const memberPromises = members.map(async (m) => {
+            // Round cumulative shares so fractional paise do not accumulate.
+            let running = 0;
+            let allocated = 0;
+            const shares = members.map(member => {
+                const amount = Number(member.expense_amount || 0);
+                if (!Number.isFinite(amount) || amount < 0) {
+                    throw Object.assign(new Error('Invalid expense share'), { statusCode: 400 });
+                }
+                running += amount * 100;
+                const next = Math.round(running);
+                const share = (next - allocated) / 100;
+                allocated = next;
+                return { ...member, expense_amount: share };
+            });
+            const memberPromises = shares.map(async (m) => {
                 if (!m.phone_number || !m.name) return null;
 
                 const normalizedM = normalizePhone(m.phone_number);
@@ -124,7 +139,7 @@ const GroupService = {
             type: type,
             members: addedMembers
         };
-    },
+    }),
 
     /**
      * Get all top-level groups
@@ -141,7 +156,7 @@ const GroupService = {
         const allInterestGroupIds = [...new Set([...groupIds, ...createdGroups.map(g => g.id)])];
 
         // 2. Fetch those groups to find their parents
-        const rawGroups = await Promise.all(allInterestGroupIds.map(id => GroupModel.findById(id)));
+        const rawGroups = await GroupModel.findByIds([...allInterestGroupIds]);
         
         // 3. Resolve to TOP-LEVEL group IDs
         const topLevelIdSet = new Set();
@@ -150,7 +165,7 @@ const GroupService = {
         }
 
         // 4. Fetch the unique top-level groups
-        const topLevelGroupsResult = await Promise.all([...topLevelIdSet].map(id => GroupModel.findById(id)));
+        const topLevelGroupsResult = await GroupModel.findByIds([...topLevelIdSet]);
         
         // 5. Filter for groups CREATED by the user
         const myTopLevelGroups = topLevelGroupsResult.filter(g => g && g.created_by === userId);
@@ -162,6 +177,7 @@ const GroupService = {
                 GroupModel.getSubGroups(group.id)
             ]);
 
+            const groupedMembers = await GroupModel.membersByGroup(subGroups);
             let total_sub_expense = 0;
             for (const sg of subGroups) {
                 total_sub_expense += (sg.total_expense || 0);
@@ -171,12 +187,12 @@ const GroupService = {
             if (subGroups.length > 0) {
                 const sortedSgs = subGroups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
                 const latestSubgroup = sortedSgs[0];
-                const sgMembers = await GroupModel.getMembers(latestSubgroup.id);
+                const sgMembers = groupedMembers.get(latestSubgroup.id);
                 split_type = GroupService.getSplitType(sgMembers);
             }
 
             const subGroupsWithDetails = await Promise.all(subGroups.map(async (sg) => {
-                const sgMembers = await GroupModel.getMembers(sg.id);
+                const sgMembers = groupedMembers.get(sg.id);
                 const type = GroupService.getSplitType(sgMembers);
                 return {
                     id: sg.id,
@@ -246,7 +262,7 @@ const GroupService = {
         const allInterestGroupIds = [...new Set([...groupIds, ...createdGroups.map(g => g.id)])];
 
         // 2. Fetch those groups to find their parents
-        const rawInterestGroups = await Promise.all(allInterestGroupIds.map(id => GroupModel.findById(id)));
+        const rawInterestGroups = await GroupModel.findByIds([...allInterestGroupIds]);
         
         // 3. Resolve to TOP-LEVEL group IDs
         const topLevelIdSet = new Set();
@@ -255,7 +271,7 @@ const GroupService = {
         }
 
         // 4. Fetch the unique top-level groups
-        const topLevelGroupsResult = await Promise.all([...topLevelIdSet].map(id => GroupModel.findById(id)));
+        const topLevelGroupsResult = await GroupModel.findByIds([...topLevelIdSet]);
         
         // 5. Filter for groups NOT created by the user
         const sharedTopLevelGroups = topLevelGroupsResult.filter(g => g && g.created_by !== userId);
@@ -267,13 +283,14 @@ const GroupService = {
                 GroupModel.getSubGroups(group.id)
             ]);
 
+            const groupedMembers = await GroupModel.membersByGroup(subGroups);
             let total_sub_expense = 0;
             let split_type = 'solo';
 
             if (subGroups.length > 0) {
                 const sortedSgs = subGroups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
                 const latestSubgroup = sortedSgs[0];
-                const sgMembers = await GroupModel.getMembers(latestSubgroup.id);
+                const sgMembers = groupedMembers.get(latestSubgroup.id);
                 split_type = GroupService.getSplitType(sgMembers);
             }
 
@@ -282,7 +299,7 @@ const GroupService = {
             }
 
             const subGroupsWithDetails = await Promise.all(subGroups.map(async (sg) => {
-                const sgMembers = await GroupModel.getMembers(sg.id);
+                const sgMembers = groupedMembers.get(sg.id);
                 const type = GroupService.getSplitType(sgMembers);
                 return {
                     id: sg.id,
@@ -348,8 +365,9 @@ const GroupService = {
             GroupModel.getSubGroups(groupId)
         ]);
 
+        const groupedMembers = await GroupModel.membersByGroup(subGroups);
         const subGroupsWithDetails = await Promise.all(subGroups.map(async (sg) => {
-            const sgMembers = await GroupModel.getMembers(sg.id);
+            const sgMembers = groupedMembers.get(sg.id);
             const type = GroupService.getSplitType(sgMembers);
             return {
                 id: sg.id,
@@ -544,6 +562,8 @@ const GroupService = {
         if (updatesData.expense_amount !== undefined) updates.expense_amount = updatesData.expense_amount;
         if (updatesData.name) updates.name = updatesData.name;
         if (updatesData.is_paid !== undefined) updates.is_paid = updatesData.is_paid;
+        // Marking unpaid starts over, so earlier partial payments are cleared.
+        if (updatesData.is_paid === false || updatesData.is_paid === 'false') updates.paid_amount = 0;
 
         return await GroupModel.updateMember(memberId, updates);
     },
@@ -579,7 +599,79 @@ const GroupService = {
             err.statusCode = 400; throw err;
         }
 
-        return await GroupModel.updateMember(memberId, { is_paid });
+        // Marking unpaid starts the member over, so earlier partial payments are cleared.
+        const updates = { is_paid };
+        if (is_paid === false || is_paid === 'false') updates.paid_amount = 0;
+        return await GroupModel.updateMember(memberId, updates);
+    },
+
+    /**
+     * Record that a member paid part of what they owe (e.g. ₹40 of ₹60).
+     * Only the person receiving the money (group creator or the creditor on
+     * this record) can record it. Paying the full remainder marks it Paid.
+     */
+    recordPartialPayment: async (userId, groupId, memberId, amount) => {
+        const value = Math.round(parseFloat(amount) * 100) / 100;
+        if (!(value > 0)) {
+            const err = new Error('Enter an amount greater than 0.');
+            err.statusCode = 400; throw err;
+        }
+
+        const group = await GroupModel.findById(groupId);
+        if (!group) {
+            const err = new Error('Group not found.');
+            err.statusCode = 404; throw err;
+        }
+        const member = await GroupModel.findMemberById(memberId);
+        if (!member || member.group_id !== groupId) {
+            const err = new Error('Member not found in this group.');
+            err.statusCode = 404; throw err;
+        }
+
+        const user = await UserModel.findById(userId);
+        const myPhone = user ? normalizePhone(user.mobile_number) : '';
+        const isCreditor = member.to_user_id === userId ||
+            (member.to_phone_number && normalizePhone(member.to_phone_number) === myPhone);
+        if (group.created_by !== userId && !isCreditor) {
+            const err = new Error('Only the person receiving this money can record a partial payment.');
+            err.statusCode = 403; throw err;
+        }
+        if (member.is_paid || member.remaining_amount <= 0) {
+            const err = new Error('This member has already paid in full.');
+            err.statusCode = 400; throw err;
+        }
+        if (value > member.remaining_amount + 0.009) {
+            const err = new Error(`Amount is more than the ₹${member.remaining_amount} remaining.`);
+            err.statusCode = 400; throw err;
+        }
+
+        const newPaid = Math.round((member.paid_amount + value) * 100) / 100;
+        const fullyPaid = newPaid >= member.expense_amount - 0.009;
+        const updated = await GroupModel.updateMember(memberId, {
+            paid_amount: fullyPaid ? member.expense_amount : newPaid,
+            ...(fullyPaid ? { is_paid: true } : {}),
+        });
+
+        // Leave a note on the settlement page, e.g. "₹40 paid for Goa trip · ₹20 remaining".
+        try {
+            const SettlementNotes = require('../models/settlementNoteModel');
+            const phone = normalizePhone(member.phone_number);
+            if (phone) {
+                await SettlementNotes.create({
+                    user_id: userId,
+                    person_phone: phone,
+                    amount: value,
+                    group_member_id: memberId,
+                    note: fullyPaid
+                        ? `₹${value} paid for ${group.name}. Fully paid now.`
+                        : `₹${value} paid for ${group.name} · ₹${updated.remaining_amount} remaining`,
+                });
+            }
+        } catch (e) {
+            console.error('Could not save partial-payment note:', e.message);
+        }
+
+        return updated;
     },
 
     /**
@@ -614,17 +706,13 @@ const GroupService = {
     /**
      * Refactored: Saves a multi-payer split into database as ONE consolidated group
      */
-    saveSplitToDB: async (userId, parentId, expense_name, transactions, parentMembers, upiIds) => {
-        // Create ONE SubGroup representing the entire expense
-        let total_expense = 0;
-        transactions.forEach(t => total_expense += t.amount);
-
+    saveSplitToDB: async (userId, parentId, expense_name, transactions, parentMembers, upiIds, totalExpense) => transaction(async () => {
         const subGroup = await GroupModel.create({
             name: expense_name,
             description: `Split settlement`,
             created_by: userId,
             parent_id: parentId,
-            total_expense: Math.round(total_expense * 100) / 100
+            total_expense: totalExpense
         });
 
         // Loop through transactions and add each one as a "debt" member in this group
@@ -680,7 +768,7 @@ const GroupService = {
             },
             members: createdMembers
         };
-    },
+    }),
 };
 
 module.exports = GroupService;

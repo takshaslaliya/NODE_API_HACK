@@ -1,28 +1,33 @@
 const GroupService = require('../services/groupService');
 const AchievementsService = require('../services/achievementsService');
 
-const calculateSplitBalances = (total_amount, members, payments) => {
-    // A participant is anyone who is either in the members list or made a payment
-    const participantSet = new Set([...members, ...Object.keys(payments)]);
-    const participants = Array.from(participantSet);
+function invalid(message) {
+    throw Object.assign(new Error(message), { statusCode: 400 });
+}
 
-    // Split the total amount by all participants
-    const split_per_person = total_amount / participants.length;
-    const balances = {};
+function paise(value) {
+    const units = Math.round(value * 100);
+    if (typeof value !== 'number' || value < 0 || !Number.isSafeInteger(units) ||
+        Math.abs(value * 100 - units) > 0.00001) invalid('Invalid currency amount');
+    return units;
+}
 
-    // Initialize balances for all participants
-    participants.forEach(p => {
-        balances[p] = 0 - split_per_person;
+function calculateSplitBalances(total, members, payments) {
+    if (!Array.isArray(members) || typeof payments !== 'object' || Array.isArray(payments))
+        invalid('Invalid participants or payments');
+    const ids = [...new Set([...members, ...Object.keys(payments)])].sort();
+    if (!ids.length || ids.some(id => typeof id !== 'string' || !id.trim())) invalid('Invalid participant');
+    const amount = paise(total);
+    if (!amount || Object.values(payments).reduce((sum, v) => sum + paise(v), 0) !== amount)
+        invalid('Payments must equal the bill total');
+    const base = Math.floor(amount / ids.length);
+    const balances = Object.create(null);
+    ids.forEach((id, i) => {
+        const paid = Object.hasOwn(payments, id) ? paise(payments[id]) : 0;
+        balances[id] = paid - base - (i < amount % ids.length ? 1 : 0);
     });
-
-    // Add payments made by users
-    for (const [member, amountPaid] of Object.entries(payments)) {
-        // Since we added all payment keys to participantSet, this will always be defined
-        balances[member] += amountPaid;
-    }
-
-    return { split_per_person, balances, participants };
-};
+    return { split_per_person: total / ids.length, balances };
+}
 
 exports.calculateSplit = async (req, res) => {
     try {
@@ -38,8 +43,8 @@ exports.calculateSplit = async (req, res) => {
         const creditors = [];
 
         for (const [member, balance] of Object.entries(balances)) {
-            if (balance < -0.01) debtors.push({ member, amount: Math.abs(balance) });
-            else if (balance > 0.01) creditors.push({ member, amount: balance });
+            if (balance < 0) debtors.push({ member, amount: Math.abs(balance) });
+            else if (balance > 0) creditors.push({ member, amount: balance });
         }
 
         // Sort to optimize settlement (greedy)
@@ -60,14 +65,14 @@ exports.calculateSplit = async (req, res) => {
             transactions.push({
                 from: debtor.member,
                 to: creditor.member,
-                amount: Math.round(settlementAmount * 100) / 100
+                amount: settlementAmount / 100
             });
 
             debtor.amount -= settlementAmount;
             creditor.amount -= settlementAmount;
 
-            if (Math.abs(debtor.amount) < 0.01) i++;
-            if (Math.abs(creditor.amount) < 0.01) j++;
+            if (Math.abs(debtor.amount) === 0) i++;
+            if (Math.abs(creditor.amount) === 0) j++;
         }
 
         res.json({
@@ -77,6 +82,7 @@ exports.calculateSplit = async (req, res) => {
         });
 
     } catch (error) {
+        if (error.statusCode === 400) return res.status(400).json({ success: false, message: error.message });
         console.error('Error in calculateSplit:', error);
         res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -90,46 +96,20 @@ exports.updateSplit = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Missing required fields (total_amount, members, payments, transactions, group_id, expense_name)' });
         }
 
-        const sumPayments = Object.values(payments).reduce((acc, val) => acc + val, 0);
-        if (Math.abs(sumPayments - total_amount) > 0.01) {
-            return res.status(400).json({ success: false, message: `Validation failed: Total payments (${sumPayments}) do not match total_amount (${total_amount}).` });
-        }
-
-        const { balances: expectedBalances } = calculateSplitBalances(total_amount, members, payments);
-
-        const resultingBalances = { ...expectedBalances };
-        const amountSent = {};
-
+        const { balances } = calculateSplitBalances(total_amount, members, payments);
+        if (!Array.isArray(transactions)) invalid('Expected a list of transfers');
         for (const t of transactions) {
-            const { from, to, amount } = t;
-            if (resultingBalances[from] === undefined) resultingBalances[from] = 0;
-            if (resultingBalances[to] === undefined) resultingBalances[to] = 0;
-
-            resultingBalances[from] += amount; // from pays 'amount', reducing their debt (-)
-            resultingBalances[to] -= amount;   // to receives 'amount', reducing their credit (+)
-
-            if (!amountSent[from]) amountSent[from] = 0;
-            amountSent[from] += amount;
+            if (!t || !(balances[t.from] < 0 && balances[t.to] > 0)) invalid('Invalid transfer participants');
+            const amount = paise(t.amount);
+            if (!amount || amount > -balances[t.from] || amount > balances[t.to]) invalid('Invalid transfer amount');
+            balances[t.from] += amount;
+            balances[t.to] -= amount;
         }
-
-        // 1. All balances are settled correctly
-        for (const [member, bal] of Object.entries(resultingBalances)) {
-            if (Math.abs(bal) > 0.01) {
-                return res.status(400).json({ success: false, message: `Validation failed: ${member} is left with a non-zero balance of ${Math.round(bal * 100) / 100}.` });
-            }
-        }
-
-        // 2. No user pays more than required
-        for (const [member, sent] of Object.entries(amountSent)) {
-            const initialDebt = expectedBalances[member] < 0 ? Math.abs(expectedBalances[member]) : 0;
-            if (sent > initialDebt + 0.01) {
-                return res.status(400).json({ success: false, message: `Validation failed: ${member} pays ${sent} but only owes ${Math.round(initialDebt * 100) / 100}.` });
-            }
-        }
+        if (Object.values(balances).some(v => v !== 0)) invalid('Unsettled split balance');
 
         // Save to DB (Required)
         const parentGroup = await GroupService.getGroupDetails(req.user.id, group_id);
-        const savedSubgroups = await GroupService.saveSplitToDB(req.user.id, group_id, expense_name, transactions, parentGroup.members, upi_ids || {});
+        const savedSubgroups = await GroupService.saveSplitToDB(req.user.id, group_id, expense_name, transactions, parentGroup.members, upi_ids || {}, total_amount);
         const unlockedAchievements = await AchievementsService.trackAction(req.user.id, 'sub_split');
 
         res.json({
@@ -141,6 +121,7 @@ exports.updateSplit = async (req, res) => {
         });
 
     } catch (error) {
+        if (error.statusCode === 400) return res.status(400).json({ success: false, message: error.message });
         console.error('Error in updateSplit:', error);
         res.status(500).json({ success: false, message: 'Internal server error' });
     }
@@ -160,6 +141,8 @@ exports.getSplitDetails = async (req, res) => {
                 to: m.to_phone_number || '',
                 amount: m.expense_amount,
                 is_paid: m.is_paid || false,
+                paid_amount: m.paid_amount || 0,
+                remaining_amount: m.remaining_amount ?? (m.is_paid ? 0 : m.expense_amount),
                 member_id: m.id
             }));
 
@@ -241,6 +224,7 @@ exports.getSplitDetails = async (req, res) => {
             }
         });
     } catch (error) {
+        if (error.statusCode === 400) return res.status(400).json({ success: false, message: error.message });
         res.status(error.statusCode || 500).json({ success: false, message: error.message });
     }
 };
@@ -257,6 +241,24 @@ exports.updateSplitTransaction = async (req, res) => {
         const result = await GroupService.editMemberExpense(req.user.id, member.group_id, memberId, { expense_amount, is_paid, name });
         res.json({ success: true, message: 'Transaction updated successfully.', data: result });
     } catch (error) {
+        if (error.statusCode === 400) return res.status(400).json({ success: false, message: error.message });
+        res.status(error.statusCode || 500).json({ success: false, message: error.message });
+    }
+};
+
+// POST /api/split/transaction/:memberId/partial-payment  { amount }
+exports.recordPartialPayment = async (req, res) => {
+    try {
+        const { memberId } = req.params;
+        const member = await GroupService.GroupModel.findMemberById(memberId);
+        if (!member) return res.status(404).json({ success: false, message: 'Transaction record not found.' });
+        const result = await GroupService.recordPartialPayment(req.user.id, member.group_id, memberId, req.body.amount);
+        const message = result.is_paid
+            ? 'Payment recorded. Fully paid now.'
+            : `₹${result.paid_amount} paid, ₹${result.remaining_amount} remaining.`;
+        res.json({ success: true, message, data: result });
+    } catch (error) {
+        if (error.statusCode === 400) return res.status(400).json({ success: false, message: error.message });
         res.status(error.statusCode || 500).json({ success: false, message: error.message });
     }
 };
@@ -267,6 +269,7 @@ exports.deleteSplit = async (req, res) => {
         await GroupService.deleteGroup(req.user.id, id);
         res.json({ success: true, message: 'Split group deleted successfully.' });
     } catch (error) {
+        if (error.statusCode === 400) return res.status(400).json({ success: false, message: error.message });
         res.status(error.statusCode || 500).json({ success: false, message: error.message });
     }
 };

@@ -1,11 +1,48 @@
 const fs = require('fs');
 const path = require('path');
-const winston = require('winston');
-require('winston-daily-rotate-file');
 
-const logDir = path.join(__dirname, '../../logs');
-if (!fs.existsSync(logDir)) {
-    fs.mkdirSync(logDir);
+let winston = null;
+let logger = null;
+
+try {
+    winston = require('winston');
+    require('winston-daily-rotate-file');
+
+    const logDir = path.join(__dirname, '../../logs');
+    if (!fs.existsSync(logDir)) {
+        fs.mkdirSync(logDir, { recursive: true });
+    }
+
+    logger = winston.createLogger({
+        level: 'info',
+        format: winston.format.combine(
+            winston.format.timestamp({
+                format: 'YYYY-MM-DD HH:mm:ss'
+            }),
+            winston.format.printf(info => `[${info.timestamp}] ${info.level.toUpperCase()}: ${info.message}`)
+        ),
+        transports: [
+            new winston.transports.DailyRotateFile({
+                filename: path.join(logDir, 'server-%DATE%.log'),
+                datePattern: 'YYYY-MM-DD',
+                zippedArchive: true,
+                maxSize: '20m',
+                maxFiles: '14d',
+                format: winston.format.combine(
+                    winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
+                    winston.format.printf(info => `[${info.timestamp}] ${info.level.toUpperCase()}: ${info.message}`)
+                )
+            })
+        ]
+    });
+} catch (e) {
+    // Fallback if winston is not yet installed
+    logger = {
+        info: () => {},
+        error: () => {},
+        warn: () => {},
+        debug: () => {}
+    };
 }
 
 const stripBase64 = (obj) => {
@@ -25,29 +62,6 @@ const stripBase64 = (obj) => {
         return '[Serialization Error]';
     }
 };
-
-const logger = winston.createLogger({
-    level: 'info',
-    format: winston.format.combine(
-        winston.format.timestamp({
-            format: 'YYYY-MM-DD HH:mm:ss'
-        }),
-        winston.format.printf(info => `[${info.timestamp}] ${info.level.toUpperCase()}: ${info.message}`)
-    ),
-    transports: [
-        new winston.transports.DailyRotateFile({
-            filename: path.join(logDir, 'server-%DATE%.log'),
-            datePattern: 'YYYY-MM-DD',
-            zippedArchive: true,
-            maxSize: '20m',
-            maxFiles: '14d',
-            format: winston.format.combine(
-                winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
-                winston.format.printf(info => `[${info.timestamp}] ${info.level.toUpperCase()}: ${info.message}`)
-            )
-        })
-    ]
-});
 
 // Override console methods to capture all terminal logs
 const originalLog = console.log.bind(console);
@@ -73,22 +87,22 @@ const formatArgs = (args) => {
 };
 
 console.log = function (...args) {
-    logger.info(formatArgs(args));
+    if (logger && logger.info) logger.info(formatArgs(args));
     originalLog(...args);
 };
 
 console.error = function (...args) {
-    logger.error(formatArgs(args));
+    if (logger && logger.error) logger.error(formatArgs(args));
     originalError(...args);
 };
 
 console.warn = function (...args) {
-    logger.warn(formatArgs(args));
+    if (logger && logger.warn) logger.warn(formatArgs(args));
     originalWarn(...args);
 };
 
 console.info = function (...args) {
-    logger.info(formatArgs(args));
+    if (logger && logger.info) logger.info(formatArgs(args));
     originalInfo(...args);
 };
 

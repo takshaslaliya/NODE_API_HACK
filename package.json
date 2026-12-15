@@ -4,8 +4,14 @@
   "description": "Split Expense Node.js API with authentication",
   "main": "server.js",
   "scripts": {
+    "test": "node test/regression.test.js",
     "start": "node server.js",
-    "dev": "nodemon --ignore wa_sessions/ server.js"
+    "build": "echo No build step needed",
+    "dev": "nodemon --ignore wa_sessions/ --ignore wa_media/ server.js",
+    "init-db": "node src/scripts/init_mysql.js",
+    "migrate-db": "node src/scripts/migrate_json_to_mysql.js",
+    "clear-data": "node src/scripts/clear_all_data.js",
+    "test-db": "node test_mysql_db.js"
   },
   "keywords": [],
   "author": "",
@@ -18,8 +24,10 @@
     "express": "^4.21.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.1.0",
+    "mysql2": "^3.24.4",
     "node-appwrite": "^22.1.2",
     "nodemailer": "^6.9.14",
+    "pdfkit": "^0.15.2",
     "qrcode": "^1.5.4",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0"

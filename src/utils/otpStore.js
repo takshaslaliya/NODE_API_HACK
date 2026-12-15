@@ -1,32 +1,40 @@
-const { LocalDb, Query, ID } = require('../config/appwrite');
+const { query } = require('../config/db');
+const crypto = require('crypto');
 
 const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
+
+function generateId() {
+    return crypto.randomBytes(8).toString('hex');
+}
 
 /**
  * Generate a random 6-digit OTP
  */
 const generateOtp = () => {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+    return crypto.randomInt(100000, 1000000).toString();
 };
 
 /**
  * Store OTP for an email with expiry
  */
 const storeOtp = async (email, otp) => {
-    const existing = await LocalDb.listDocuments('db', 'OTPs', [
-        Query.equal('email', email.toLowerCase())
-    ]);
+    const id = generateId();
+    const expiresAt = new Date(Date.now() + OTP_EXPIRY_MS);
+    const cleanEmail = email.toLowerCase();
 
-    const data = {
-        email: email.toLowerCase(),
-        otp,
-        expires_at: new Date(Date.now() + OTP_EXPIRY_MS).toISOString(),
-    };
+    // Check if exists
+    const existing = await query('SELECT id FROM otps WHERE LOWER(email) = LOWER(?) LIMIT 1', [cleanEmail]);
 
-    if (existing.documents.length > 0) {
-        await LocalDb.updateDocument('db', 'OTPs', existing.documents[0].$id, data);
+    if (existing.length > 0) {
+        await query(
+            'UPDATE otps SET otp = ?, expires_at = ? WHERE id = ?',
+            [otp, expiresAt, existing[0].id]
+        );
     } else {
-        await LocalDb.createDocument('db', 'OTPs', ID.unique(), data);
+        await query(
+            'INSERT INTO otps (id, email, otp, expires_at) VALUES (?, ?, ?, ?)',
+            [id, cleanEmail, otp, expiresAt]
+        );
     }
 };
 
@@ -35,23 +43,22 @@ const storeOtp = async (email, otp) => {
  * @returns {boolean} true if valid, false otherwise
  */
 const verifyOtp = async (email, otp) => {
-    const result = await LocalDb.listDocuments('db', 'OTPs', [
-        Query.equal('email', email.toLowerCase())
-    ]);
+    const cleanEmail = email.toLowerCase();
+    const rows = await query('SELECT * FROM otps WHERE LOWER(email) = LOWER(?) LIMIT 1', [cleanEmail]);
 
-    if (result.documents.length === 0) return false;
+    if (rows.length === 0) return false;
 
-    const entry = result.documents[0];
+    const entry = rows[0];
 
     if (new Date() > new Date(entry.expires_at)) {
-        await LocalDb.deleteDocument('db', 'OTPs', entry.$id);
+        await query('DELETE FROM otps WHERE id = ?', [entry.id]);
         return false;
     }
 
     if (entry.otp !== otp) return false;
 
     // OTP used — remove it
-    await LocalDb.deleteDocument('db', 'OTPs', entry.$id);
+    await query('DELETE FROM otps WHERE id = ?', [entry.id]);
     return true;
 };
 

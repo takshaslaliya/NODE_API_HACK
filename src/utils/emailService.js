@@ -1,14 +1,25 @@
 const nodemailer = require('nodemailer');
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '../../.env') });
 require('dotenv').config();
 
+const mailPort = parseInt(process.env.MAIL_PORT || '587', 10);
+const isSecure = mailPort === 465;
+const mailHost = process.env.MAIL_HOST || 'smtp.gmail.com';
+const smtpUser = process.env.MAIL_USERNAME || process.env.SMTP_USER;
+const smtpPass = process.env.MAIL_PASSWORD || process.env.SMTP_PASS;
+
 const transporter = nodemailer.createTransport({
-  host: process.env.MAIL_HOST || 'smtp.hostinger.com',
-  port: process.env.MAIL_PORT || 465,
-  secure: process.env.MAIL_PORT == 465, // true for 465, false for other ports
+  host: mailHost,
+  port: mailPort,
+  secure: isSecure,
   auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
+    user: smtpUser,
+    pass: smtpPass,
   },
+  tls: {
+    rejectUnauthorized: false
+  }
 });
 
 /**
@@ -17,8 +28,11 @@ const transporter = nodemailer.createTransport({
  * @param {string} otp - 6-digit OTP
  */
 const sendOtpEmail = async (to, otp) => {
+  const fromName = process.env.MAIL_FROM_NAME || 'Split Expense';
+  const fromAddress = process.env.MAIL_FROM_ADDRESS || smtpUser;
+
   const mailOptions = {
-    from: `"Split Expense" <${process.env.SMTP_USER}>`,
+    from: `"${fromName}" <${fromAddress}>`,
     to,
     subject: 'Your OTP for Split Expense',
     html: `
@@ -41,7 +55,50 @@ const sendOtpEmail = async (to, otp) => {
     `,
   };
 
-  await transporter.sendMail(mailOptions);
+  return await transporter.sendMail(mailOptions);
 };
 
-module.exports = { sendOtpEmail };
+/**
+ * Escape HTML special characters for safe plain-text-to-HTML rendering.
+ * @param {string} str
+ */
+const escapeHtml = (str) =>
+  String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+/**
+ * Send a custom email (used by outreach/batch email API)
+ * @param {object} options
+ * @param {string} options.to - recipient email
+ * @param {string} options.subject - email subject
+ * @param {string} options.message - plain text body
+ * @param {string} [options.html] - optional HTML body override
+ * @param {string} [options.fromName] - optional sender display name
+ * @param {string} [options.replyTo] - optional reply-to address
+ */
+const sendCustomEmail = async ({ to, subject, message, html, fromName, replyTo }) => {
+  const senderName = fromName || process.env.OUTREACH_FROM_NAME || process.env.MAIL_FROM_NAME || 'Taksh Asalaliya';
+  const fromAddress = process.env.MAIL_FROM_ADDRESS || smtpUser;
+  const textBody = String(message || '');
+  const htmlBody = html || `<div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #111827; white-space: pre-wrap;">${escapeHtml(textBody)}</div>`;
+
+  const mailOptions = {
+    from: `"${senderName}" <${fromAddress}>`,
+    to,
+    subject,
+    text: textBody,
+    html: htmlBody,
+  };
+
+  if (replyTo) {
+    mailOptions.replyTo = replyTo;
+  }
+
+  return await transporter.sendMail(mailOptions);
+};
+
+module.exports = { sendOtpEmail, sendCustomEmail, transporter };

@@ -6,7 +6,7 @@ const { ROLES } = require('../config/constants');
 const {
     createGroup, createSubGroup, getMyGroups, getSharedGroups, getGroupDetails,
     updateGroup, deleteGroup, addMember, editMemberExpense,
-    updateMemberStatus, removeMember,
+    updateMemberStatus, removeMember, recordPartialPayment,
 } = require('../controllers/groupController');
 
 const multer = require('multer');
@@ -31,6 +31,7 @@ router.post('/:id/members', addMember);
 router.put('/:id/members/:memberId', editMemberExpense);
 router.put('/:id/members/:memberId/status', updateMemberStatus);
 router.put('/sub-groups/:id/members/:memberId/status', updateMemberStatus); // specific match
+router.post('/:id/members/:memberId/partial-payment', recordPartialPayment);
 router.delete('/:id/members/:memberId', removeMember);
 
 module.exports = router;
